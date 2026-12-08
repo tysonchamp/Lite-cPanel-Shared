@@ -233,7 +233,22 @@ def get_user_plan_limits(username):
         }
     return None
 
+def validate_password_value(password, min_length=6):
+    """Validate a password string for system and service password updates."""
+    if not password or not isinstance(password, str):
+        return False, "Password is required."
+    if any(ch in password for ch in ("\n", "\r", "\x00")):
+        return False, "Password contains invalid control characters."
+    if len(password) < min_length:
+        return False, f"Password must be at least {min_length} characters long."
+    return True, ""
+
+
 def add_user(username, password, plan_name, main_domain):
+    pw_ok, pw_err = validate_password_value(password, min_length=1)
+    if not pw_ok:
+        return False, pw_err
+
     conn = _get_conn()
     cursor = conn.cursor()
     cursor.execute("SELECT name FROM plans WHERE name = ?", (plan_name,))
@@ -353,6 +368,45 @@ def update_user_plan(username, new_plan_name):
     conn.commit()
     conn.close()
     return True, f"Plan updated successfully for {username}."
+
+
+def change_user_password(username, new_password):
+    """Reset or change the Linux/cPanel password for a shared hosting user."""
+    from user_cleanup_mgr import is_valid_target_username
+
+    if not is_valid_target_username(username):
+        return False, "Invalid or protected username."
+
+    pw_ok, pw_err = validate_password_value(new_password, min_length=6)
+    if not pw_ok:
+        return False, pw_err
+
+    conn = _get_conn()
+    cursor = conn.cursor()
+    cursor.execute("SELECT username FROM users WHERE username = ?", (username,))
+    if not cursor.fetchone():
+        conn.close()
+        return False, "User not found."
+    conn.close()
+
+    try:
+        res = subprocess.run(['id', '-u', username], capture_output=True, text=True)
+        if res.returncode != 0:
+            return False, f"System user '{username}' does not exist."
+
+        subprocess.run(
+            ['chpasswd'],
+            input=f"{username}:{new_password}\n",
+            text=True,
+            check=True,
+            capture_output=True,
+        )
+        return True, f"Password updated successfully for {username}."
+    except subprocess.CalledProcessError as e:
+        err = (e.stderr or e.stdout or str(e)).strip()
+        return False, f"Failed to update password for {username}: {err}"
+    except Exception as e:
+        return False, f"Failed to update password for {username}: {str(e)}"
 
 # Resource Tracking
 def add_user_resource(username, resource_type, resource_name):

@@ -318,21 +318,34 @@ def delete_ftp_user(username):
     except Exception as e:
         return False, str(e)
 
+def pure_ftp_user_exists(username):
+    """Return True if a Pure-FTPd virtual user exists."""
+    if not username or not check_pureftpd_installed():
+        return False
+    res = run_system_command(['pure-pw', 'show', username])
+    return res.returncode == 0
+
+
 def change_ftp_password(username, new_password):
     if not check_pureftpd_installed():
         return False, "pure-ftpd is not installed."
+    if not new_password or any(ch in new_password for ch in ("\n", "\r", "\x00")):
+        return False, "Invalid password."
     try:
-        # 1. Try to update Pure-FTPd password
+        # 1. Update Pure-FTPd virtual user password
         process = subprocess.Popen(['pure-pw', 'passwd', username, '-m'],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        process.communicate(input=f"{new_password}\n{new_password}\n")
-        
+        out, err = process.communicate(input=f"{new_password}\n{new_password}\n")
+        if process.returncode != 0:
+            return False, f"Failed to update FTP password: {(err or out).strip()}"
+
         # 2. Try to update system password (SFTP Bridge)
         try:
-            pw_proc = subprocess.Popen(['chpasswd'], stdin=subprocess.PIPE, text=True)
+            pw_proc = subprocess.Popen(['chpasswd'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             pw_proc.communicate(input=f"{username}:{new_password}\n")
-        except: pass
-        
+        except Exception:
+            pass
+
         return True, f"Password updated for {username}."
     except Exception as e:
         return False, str(e)

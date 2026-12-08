@@ -1,5 +1,14 @@
 # Updates:
 
+## 09.12.2026 (Password Generator & User Password Reset/Change)
+
+1. **Password Generator, Visibility Toggle & Clipboard Copy**:
+   - Added centralized strong password generator utilities (`generateStrongPassword`, `togglePasswordVisibility`, `copyPasswordField`, `fillGeneratedPassword`) in `base.html` using `window.crypto.getRandomValues`.
+   - Added password generator, show/hide toggle, and copy buttons to **FTP Management** (Create FTP User & Change Password modal), **Databases** (Create Database & Change Password modal), **MongoDB** (Create User & Change Password modal), and **Manage Users** (Create Shared User & Reset Password modal).
+2. **User Password Reset & Self-Service Password Change**:
+   - Added an admin **Reset / Change Password** action and modal in **Manage Users** (`admin_users.html`, `routes_admin.py`, `hosting_mgr.py`) with optional matching Pure-FTPd/SFTP password synchronization.
+   - Added a header **Change Password** modal and `/account/change-password` route (`routes_auth.py`, `base.html`) requiring current password verification so any logged-in user can update their own panel/SFTP/FTP password.
+
 ## 11.11.2026 (BIND9 DNS Server, Nameserver Management, Multi-PHP Manager & Lifecycle Cleanup)
 
 1. **Multi-PHP Manager (`7.0`–`8.5`)**:

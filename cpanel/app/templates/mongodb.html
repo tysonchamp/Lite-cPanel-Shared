@@ -59,7 +59,15 @@
                         <label class="form-label">Password</label>
                         <div class="input-group">
                             <input type="text" class="form-control" name="db_pass" id="newDbPass" required>
-                            <button class="btn btn-outline-secondary" type="button" onclick="generateMongoPass()"><i class="fas fa-random"></i></button>
+                            <button class="btn btn-outline-secondary pw-toggle-btn" type="button" onclick="togglePasswordVisibility(this)" title="Show / Hide Password">
+                                <i class="fas fa-eye-slash"></i>
+                            </button>
+                            <button class="btn btn-outline-secondary" type="button" onclick="copyPasswordField(this)" title="Copy Password">
+                                <i class="fas fa-copy"></i>
+                            </button>
+                            <button class="btn btn-outline-primary" type="button" onclick="fillGeneratedPassword(this)" title="Generate Strong Password">
+                                <i class="fas fa-random me-1"></i>Gen
+                            </button>
                         </div>
                     </div>
                     <div class="col-md-2 d-flex align-items-end">
@@ -227,7 +235,18 @@
                                                         </div>
                                                         <div class="mb-3">
                                                             <label class="form-label">New Password</label>
-                                                            <input type="text" class="form-control" name="new_password" required minlength="8">
+                                                            <div class="input-group">
+                                                                <input type="password" class="form-control" name="new_password" required minlength="8" autocomplete="new-password">
+                                                                <button class="btn btn-outline-secondary pw-toggle-btn" type="button" onclick="togglePasswordVisibility(this)" title="Show / Hide Password">
+                                                                    <i class="fas fa-eye"></i>
+                                                                </button>
+                                                                <button class="btn btn-outline-secondary" type="button" onclick="copyPasswordField(this)" title="Copy Password">
+                                                                    <i class="fas fa-copy"></i>
+                                                                </button>
+                                                                <button class="btn btn-outline-primary" type="button" onclick="fillGeneratedPassword(this)" title="Generate Strong Password">
+                                                                    <i class="fas fa-random me-1"></i>Generate
+                                                                </button>
+                                                            </div>
                                                         </div>
                                                     </div>
                                                     <div class="modal-footer">
@@ -254,17 +273,18 @@
     </div>
 </div>
 
+{% endif %}
+{% endblock %}
+
+{% block extra_scripts %}
+{% if is_installed %}
 <script>
-function generateMongoPass() {
-    const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()_+';
-    let pass = '';
-    for (let i = 0; i < 16; i++) {
-        pass += chars.charAt(Math.floor(Math.random() * chars.length));
+document.addEventListener('DOMContentLoaded', function () {
+    const newDbPass = document.getElementById('newDbPass');
+    if (newDbPass && !newDbPass.value) {
+        newDbPass.value = generateStrongPassword(16);
     }
-    document.getElementById('newDbPass').value = pass;
-}
-// Generate one on load
-generateMongoPass();
+});
 </script>
 {% endif %}
 {% endblock %}

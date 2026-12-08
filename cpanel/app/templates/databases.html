@@ -27,7 +27,18 @@
                     </div>
                     <div class="col-md-4">
                         <label class="form-label fw-semibold">User Password</label>
-                        <input type="password" class="form-control" name="db_pass" required placeholder="••••••••">
+                        <div class="input-group">
+                            <input type="password" class="form-control" name="db_pass" required placeholder="••••••••">
+                            <button class="btn btn-outline-secondary pw-toggle-btn" type="button" onclick="togglePasswordVisibility(this)" title="Show / Hide Password">
+                                <i class="fas fa-eye"></i>
+                            </button>
+                            <button class="btn btn-outline-secondary" type="button" onclick="copyPasswordField(this)" title="Copy Password">
+                                <i class="fas fa-copy"></i>
+                            </button>
+                            <button class="btn btn-outline-primary" type="button" onclick="fillGeneratedPassword(this)" title="Generate Strong Password">
+                                <i class="fas fa-random me-1"></i>Gen
+                            </button>
+                        </div>
                     </div>
                     <div class="col-12">
                         <button type="submit" class="btn btn-primary">
@@ -155,8 +166,19 @@
                     </p>
                     <div class="mb-3">
                         <label class="form-label fw-semibold">New Password</label>
-                        <input type="password" class="form-control" name="new_password" required
-                               placeholder="Enter new password" autocomplete="new-password">
+                        <div class="input-group">
+                            <input type="password" class="form-control" name="new_password" id="cpw_new_password" required
+                                   placeholder="Enter new password" autocomplete="new-password">
+                            <button class="btn btn-outline-secondary pw-toggle-btn" type="button" onclick="togglePasswordVisibility(this)" title="Show / Hide Password">
+                                <i class="fas fa-eye"></i>
+                            </button>
+                            <button class="btn btn-outline-secondary" type="button" onclick="copyPasswordField(this)" title="Copy Password">
+                                <i class="fas fa-copy"></i>
+                            </button>
+                            <button class="btn btn-outline-primary" type="button" onclick="fillGeneratedPassword(this)" title="Generate Strong Password">
+                                <i class="fas fa-random me-1"></i>Generate
+                            </button>
+                        </div>
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -238,6 +260,11 @@ function openChangePassword(user, host) {
     document.getElementById('cpw_host').value          = host;
     document.getElementById('cpw_user_display').textContent = user;
     document.getElementById('cpw_host_display').textContent = host;
+    const pwInput = document.getElementById('cpw_new_password');
+    if (pwInput) {
+        pwInput.value = '';
+        setPasswordInputVisibility(pwInput, false);
+    }
     new bootstrap.Modal(document.getElementById('changePasswordModal')).show();
 }
 
