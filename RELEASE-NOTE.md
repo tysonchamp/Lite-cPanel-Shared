@@ -6,8 +6,9 @@
    - Added centralized strong password generator utilities (`generateStrongPassword`, `togglePasswordVisibility`, `copyPasswordField`, `fillGeneratedPassword`) in `base.html` using `window.crypto.getRandomValues`.
    - Added password generator, show/hide toggle, and copy buttons to **FTP Management** (Create FTP User & Change Password modal), **Databases** (Create Database & Change Password modal), **MongoDB** (Create User & Change Password modal), and **Manage Users** (Create Shared User & Reset Password modal).
 2. **User Password Reset & Self-Service Password Change**:
-   - Added an admin **Reset / Change Password** action and modal in **Manage Users** (`admin_users.html`, `routes_admin.py`, `hosting_mgr.py`) with optional matching Pure-FTPd/SFTP password synchronization.
-   - Added a header **Change Password** modal and `/account/change-password` route (`routes_auth.py`, `base.html`) requiring current password verification so any logged-in user can update their own panel/SFTP/FTP password.
+   - Added an admin **Reset / Change Password** action and modal in **Manage Users** (`admin_users.html`, `routes_admin.py`, `hosting_mgr.py`) with optional matching Pure-FTPd/SFTP password synchronization, plus a **Change Root Password** button in Manage Users.
+   - Added a dedicated **Change Password** sidebar page (`/account/password`, `account_password.html`), top-header **Change Password** modal (`/account/change-password`, `routes_auth.py`, `base.html`), and shared `change_system_password` verification helper (`auth.py`) so both shared users and `root` can update their own passwords.
+   - Added a dedicated **Root Account Password** card in **Settings** (`settings.html`, `routes_system.py`) with `@admin_required` protection.
 
 ## 11.11.2026 (BIND9 DNS Server, Nameserver Management, Multi-PHP Manager & Lifecycle Cleanup)
 

@@ -1,8 +1,7 @@
 from flask import Blueprint, render_template, request, redirect, url_for, session, flash
-from auth import check_system_password, login_required
-from hosting_mgr import get_users, validate_password_value
-from ftp_mgr import change_ftp_password, pure_ftp_user_exists
-import os
+from auth import check_system_password, change_system_password, login_required
+from hosting_mgr import get_users
+from ftp_mgr import change_ftp_password, pure_ftp_user_exists, check_pureftpd_installed
 import subprocess
 import logging
 
@@ -71,9 +70,8 @@ def logout():
     return redirect(url_for('auth.login'))
 
 
-@auth_bp.route('/account/change-password', methods=['POST'])
-@login_required
-def change_own_password():
+def _handle_self_password_update():
+    """Validate and apply a password change for the currently logged-in account."""
     username = session.get('username') or ''
     role = session.get('role')
     current_password = request.form.get('current_password') or ''
@@ -81,51 +79,50 @@ def change_own_password():
     confirm_password = request.form.get('confirm_password') or ''
     sync_ftp = request.form.get('sync_ftp') == '1'
 
+    if not current_password or not new_password or not confirm_password:
+        flash('All password fields are required.', 'danger')
+        return False
+
+    if new_password != confirm_password:
+        flash('New password and confirmation do not match.', 'danger')
+        return False
+
+    ok, msg = change_system_password(
+        username,
+        new_password,
+        current_password=current_password,
+        verify_current=True,
+    )
+    flash(msg, 'success' if ok else 'danger')
+
+    if ok and role == 'user' and sync_ftp and pure_ftp_user_exists(username):
+        ftp_ok, ftp_msg = change_ftp_password(username, new_password)
+        if ftp_ok:
+            flash('Your matching FTP/SFTP password was also updated.', 'success')
+        else:
+            flash(f'Panel password updated, but FTP sync failed: {ftp_msg}', 'warning')
+
+    return ok
+
+
+@auth_bp.route('/account/password', methods=['GET', 'POST'])
+@login_required
+def account_password():
+    if request.method == 'POST':
+        _handle_self_password_update()
+        return redirect(url_for('auth.account_password'))
+    return render_template(
+        'account_password.html',
+        ftp_installed=check_pureftpd_installed(),
+    )
+
+
+@auth_bp.route('/account/change-password', methods=['POST'])
+@login_required
+def change_own_password():
     next_url = request.form.get('next') or ''
     if not next_url.startswith('/') or next_url.startswith('//'):
         next_url = url_for('dashboard.dashboard')
 
-    if not current_password or not new_password or not confirm_password:
-        flash('All password fields are required.', 'danger')
-        return redirect(next_url)
-
-    if new_password != confirm_password:
-        flash('New password and confirmation do not match.', 'danger')
-        return redirect(next_url)
-
-    pw_ok, pw_err = validate_password_value(new_password, min_length=6)
-    if not pw_ok:
-        flash(pw_err, 'danger')
-        return redirect(next_url)
-
-    if not check_system_password(username, current_password):
-        flash('Current password is incorrect.', 'danger')
-        return redirect(next_url)
-
-    if os.geteuid() != 0:
-        flash('System password updates require root privileges on the server.', 'danger')
-        return redirect(next_url)
-
-    try:
-        subprocess.run(
-            ['chpasswd'],
-            input=f"{username}:{new_password}\n",
-            text=True,
-            check=True,
-            capture_output=True,
-        )
-        flash('Your password has been updated successfully.', 'success')
-
-        if role == 'user' and sync_ftp and pure_ftp_user_exists(username):
-            ftp_ok, ftp_msg = change_ftp_password(username, new_password)
-            if ftp_ok:
-                flash('Your matching FTP/SFTP password was also updated.', 'success')
-            else:
-                flash(f'Panel password updated, but FTP sync failed: {ftp_msg}', 'warning')
-    except subprocess.CalledProcessError as e:
-        err = (e.stderr or e.stdout or str(e)).strip()
-        flash(f'Failed to update password: {err}', 'danger')
-    except Exception as e:
-        flash(f'Failed to update password: {str(e)}', 'danger')
-
+    _handle_self_password_update()
     return redirect(next_url)

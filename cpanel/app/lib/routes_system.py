@@ -1,5 +1,5 @@
 from flask import Blueprint, render_template, request, redirect, url_for, session, flash, Response, stream_with_context
-from auth import login_required, admin_required
+from auth import login_required, admin_required, change_system_password
 import socket
 
 from cron_mgr import get_cron_jobs, add_cron_job, delete_cron_job, enable_ssl_renewal
@@ -224,6 +224,7 @@ def modsecurity():
 
 @system_bp.route('/settings', methods=['GET', 'POST'])
 @login_required
+@admin_required
 def settings():
     if request.method == 'POST':
         action = request.form.get('action')
@@ -233,6 +234,24 @@ def settings():
             content = request.form.get('content')
             success, message = save_config_file(filepath, content)
             flash(message, 'success' if success else 'danger')
+
+        elif action == 'change_root_password':
+            current_password = request.form.get('current_password') or ''
+            new_password = request.form.get('new_password') or ''
+            confirm_password = request.form.get('confirm_password') or ''
+            if not current_password or not new_password or not confirm_password:
+                flash("All password fields are required.", "danger")
+            elif new_password != confirm_password:
+                flash("New root password and confirmation do not match.", "danger")
+            else:
+                ok, msg = change_system_password(
+                    'root',
+                    new_password,
+                    current_password=current_password,
+                    verify_current=True,
+                    auth_username=session.get('username'),
+                )
+                flash(msg, "success" if ok else "danger")
 
         elif action == 'update_settings':
             auto_up = request.form.get('auto_update') == 'on'

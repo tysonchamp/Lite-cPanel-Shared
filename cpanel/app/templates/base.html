@@ -120,6 +120,7 @@
         <a href="{{ url_for('admin.admin_users') }}"><i class="fas fa-users text-primary"></i> Manage Users</a>
         <a href="{{ url_for('dns.dns_manager', tab='nameservers') }}"><i class="fas fa-sitemap text-info"></i> Nameservers (NS)</a>
         {% endif %}
+        <a href="{{ url_for('auth.account_password') }}"><i class="fas fa-key text-warning"></i> Change Password</a>
         <a href="{{ url_for('auth.logout') }}"><i class="fas fa-sign-out-alt"></i> Logout</a>
     </div>
 
