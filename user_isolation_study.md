@@ -294,11 +294,57 @@ Centralize all isolation primitives cleanly (no duplicate shell logic across man
 | `cpanel/app/domains_mgr.py` | Ensure new vhosts use per-user PHP sockets and `0710`/`0750` permissions |
 | `cpanel/app/process_mgr.py` & `routes_nextjs.py` | Replace root `/root/.pm2` with per-user sandboxed `systemd` units / per-user PM2 + strict ownership checks |
 | `cpanel/app/cron_mgr.py` | Execute user crons inside jailed wrapper / `systemd` sandbox |
+| `cpanel/app/ftp_mgr.py` | Create new Pure-FTPd users with target user UID/GID (not shared UID `33`) when mapped to a shared hosting account |
 | `scripts/install_cpanel.sh` | Enable `sysctl` hardening, `procview` + `hidepid=2`, AppArmor utils, `acl`, and isolation setup on fresh installs |
 
 ---
 
-## 5. Verification Checklist (For When Implementation Begins)
+## 5. Live Server Migration Strategy (Existing Installations With Running Websites)
+
+Upgrading an already-running production server **must never auto-migrate websites silently inside `updater_mgr.perform_update()`** (`git pull` + restart). Instead, isolation rollout on existing servers must be an **explicit, admin-triggered, canary-first migration** with per-user backups and 1-click rollback.
+
+### 5.1 Pre-Existing Compatibility Traps to Resolve Before Cutover
+1. **Node.js / NVM Path Inside `/root/.nvm`**:
+   - `cpanel/app/cpanel.py` currently adds `/root/.nvm/versions/node/.../bin` to `PATH`. Once `/root` is inaccessible to non-root users, any Next.js app relying on `/root/.nvm/.../node` will fail to start.
+   - **Migration Action**: Install/symlink a shared read-only Node.js runtime outside `/root` (e.g., `/usr/local/node` / `/usr/bin/node` with `0755`) and point per-user `systemd` Next.js units to it.
+2. **Pure-FTPd Virtual Users Mapped to UID `33` (`www-data`)**:
+   - `cpanel/app/ftp_mgr.py` currently creates virtual FTP accounts with `pure-pw useradd ... -u 33 -g 33`. Tightening `/home/{username}/public_html` to `0750` (`{username}:www-data`) removes write permissions for UID `33` and leaves shared-UID overlap across FTP users.
+   - **Migration Action**: Run `pure-pw usermod <ftp_user> -u <user_uid> -g <user_gid> -m` for every FTP account rooted inside `/home/{username}/`, and update `create_ftp_user` for future accounts.
+3. **Existing `www-data` or `root` Owned Uploads/Caches**:
+   - Live WordPress/PHP apps often have `wp-content/uploads`, caches, or `.env` files owned by `www-data:www-data` or `root:root`.
+   - **Migration Action**: Fix ownership (`chown -R {username}:www-data /home/{username}/public_html`, `0750` dirs with `g+s`, `0640` files) **before** switching PHP-FPM off `www-data`—so live `www-data` workers continue serving with zero downtime during the ownership pass.
+4. **Legacy PHP Compatibility (`open_basedir`, `disable_functions`, Sessions)**:
+   - Set `open_basedir` to `/home/{username}:/home/{username}/tmp:/usr/share/php:/usr/share/pear` (covering the user's full home directory, not only `public_html`).
+   - Keep `disable_functions` configurable (Safe Default vs Strict Mode) so legacy apps needing `proc_open`/`exec` can be toggled per-user without disabling UID/namespace isolation.
+   - Switching `session.save_path` from `/var/lib/php/sessions` to `/home/{username}/tmp` means currently signed-in PHP site visitors will simply get a fresh session at cutover.
+
+### 5.2 Staged Rollout Workflow (Admin UI + CLI)
+Implement in `isolation_mgr.py` (with an **Isolation & Migration** panel for admins + CLI helper):
+
+1. **Stage 0 — Pre-Flight Audit (Read-Only Dry Run)**:
+   - Scan `hosting.db` (`users`, `user_resources`), Apache/Nginx vhosts, active PHP versions, `/root/.pm2` apps, `/root/.nvm` binary usage, Pure-FTPd virtual user UIDs, user crontabs, and file ownership anomalies.
+   - Generate a clear readiness report without modifying any live service.
+2. **Stage 1 — Non-Breaking Host Hardening (Zero Website Impact)**:
+   - Enforce `@admin_required` on `/terminal`, `/terminal/ws`, and host Docker daemon actions; fix `filemanager_mgr.py` path boundary & symlink safety.
+   - Provision system-wide Node.js outside `/root`.
+   - Apply `/etc/sysctl.d/99-lite-cpanel-hardening.conf` and `/proc` `hidepid=2,gid=procview`.
+   - Leave all existing `/var/www/*` admin-owned websites on their existing pool/paths untouched.
+3. **Stage 2 — Canary Migration (One User at a Time)**:
+   - Admin selects one staging/canary user (`migrate_user_isolation(username)`):
+     1. **Snapshot Backup**: Save copies of `{username}`'s Apache/Nginx vhosts, `/root/.pm2` process definition, and Pure-FTPd mapping to `/var/lib/lite-cpanel/isolation_backups/{username}/`.
+     2. **Filesystem Prep**: Create `/home/{username}/tmp` (`0700`), set `/home/{username}` (`0710` + `www-data` traverse ACL/group), and fix `public_html` ownership/modes (`0750`/`0640` + `g+s`).
+     3. **Pre-Start User PHP-FPM**: Start `lite-php-fpm@{ver}-{username}.service` and verify `/run/lite-php/{username}/php{ver}-fpm.sock` (`www-data:0660`) is active **while live sites still serve on `www.conf`**.
+     4. **Atomic Vhost Cutover (Mirroring `php_mgr.set_domain_php_version`)**: Rewrite `{username}`'s Apache (`*.conf`, `*-le-ssl.conf`) and Nginx vhosts to the user socket, run `apache2ctl configtest` & `nginx -t` (auto-restoring backups on any failure), then run graceful `systemctl reload apache2` / `nginx`.
+     5. **Next.js Cutover (~1–2s per app)**: Create `lite-nextjs@{domain}.service` (`User={username}`), remove only that app from `/root/.pm2`, start the `systemd` unit, and verify the port is listening.
+     6. **FTP, Cron & `cgroups` Limits**: Re-map Pure-FTPd UIDs, wrap user crons, apply `user-{uid}.slice` resource limits, and run a local HTTP/socket smoke check.
+   - Provide a **1-Click Revert (`revert_user_isolation(username)`)** that restores the backed-up vhosts, reloads Apache/Nginx, and restores the root PM2 entry if an unexpected compatibility issue occurs.
+4. **Stage 3 — Sequential Bulk Migration & Default Enforcement**:
+   - Once the canary user is verified healthy, run `migrate_all_users_isolation()` sequentially (per-user failure isolation: an error on one user rolls back only that user and continues/reports cleanly).
+   - Enable isolation provisioning by default for all newly created users in `hosting_mgr.add_user`.
+
+---
+
+## 6. Verification Checklist (For When Implementation Begins)
 
 After implementing each phase, verify with **unprivileged test user accounts** (`userA`, `userB`) rather than trusting config inspection alone:
 
