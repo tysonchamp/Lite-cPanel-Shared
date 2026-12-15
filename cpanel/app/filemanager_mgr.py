@@ -2,7 +2,6 @@ import grp
 import os
 import pwd
 import shutil
-import mimetypes
 import subprocess
 import tarfile
 import zipfile
@@ -171,30 +170,50 @@ def list_subdirs(path):
         return None, "Permission denied."
 
 
+_TEXT_CONTROL_BYTES = frozenset({7, 8, 9, 10, 12, 13, 27})
+
+
+def _decode_text_if_non_binary(raw):
+    """Return decoded text if `raw` bytes look like text, or None if binary."""
+    if not raw:
+        return ""
+    if b'\x00' in raw:
+        return None
+
+    try:
+        text = raw.decode('utf-8')
+        ctrl_count = sum(1 for ch in text if ord(ch) < 32 and ord(ch) not in _TEXT_CONTROL_BYTES)
+        if ctrl_count > max(2, int(len(text) * 0.01)):
+            return None
+        return text
+    except UnicodeDecodeError:
+        sample = raw[:8192]
+        ctrl_count = sum(1 for b in sample if b < 32 and b not in _TEXT_CONTROL_BYTES)
+        high_count = sum(1 for b in sample if b >= 128)
+        if ctrl_count > max(2, int(len(sample) * 0.02)) or high_count > int(len(sample) * 0.30):
+            return None
+        return raw.decode('utf-8', errors='replace')
+
+
 def read_file(path):
-    """Read a text/config file for editing."""
+    """Read a text/config file for editing using content-based binary detection."""
     safe = _safe_path(path)
     if not safe or not os.path.isfile(safe):
         return None, "File not found."
     if os.path.getsize(safe) > 2 * 1024 * 1024:
         return None, "File too large to edit (>2MB)."
-    mime = mimetypes.guess_type(safe)[0] or ''
-    if not (mime.startswith('text/') or mime in ('application/json', 'application/xml', 'application/javascript')):
-        base = os.path.basename(safe).lower()
-        ext = os.path.splitext(safe)[1].lower()
-        allowed_exts = (
-            '.txt', '.py', '.php', '.js', '.ts', '.tsx', '.jsx', '.mjs', '.cjs',
-            '.vue', '.svelte', '.html', '.htm', '.css', '.scss', '.sh', '.conf',
-            '.cfg', '.ini', '.env', '.json', '.xml', '.yaml', '.yml', '.toml',
-            '.md', '.sql', '.log', '.htaccess', '.gitignore', '.svg',
-        )
-        if ext not in allowed_exts and not base.startswith('.env') and base not in ('dockerfile', 'makefile', '.htaccess', '.gitignore'):
-            return None, "Binary file — cannot edit."
     try:
-        with open(safe, 'r', errors='replace') as f:
-            return f.read(), None
+        with open(safe, 'rb') as f:
+            raw = f.read()
     except PermissionError:
         return None, "Permission denied."
+    except Exception as e:
+        return None, str(e)
+
+    text = _decode_text_if_non_binary(raw)
+    if text is None:
+        return None, "Binary file — cannot edit."
+    return text, None
 
 
 def write_file(path, content):
