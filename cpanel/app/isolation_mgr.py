@@ -750,7 +750,9 @@ def provision_user_php_fpm(username, php_version, strict_php=False, plan_limits=
 
     apply_user_cgroups(username, plan_limits=plan_limits)
     if shutil.which("systemctl"):
+        subprocess.run(["systemctl", "stop", service_name], capture_output=True, check=False)
         subprocess.run(["systemctl", "daemon-reload"], capture_output=True, check=False)
+        _ensure_user_php_runtime_dir(username, pw.pw_uid, pw.pw_gid)
         res = subprocess.run(["systemctl", "restart", service_name], capture_output=True, text=True)
         subprocess.run(["systemctl", "enable", service_name], capture_output=True, text=True)
         if res.returncode != 0:
