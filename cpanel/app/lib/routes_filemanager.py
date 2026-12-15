@@ -7,8 +7,8 @@ import os
 from filemanager_mgr import (
     get_root_dir, create_folder, save_upload, compress_entries,
     decompress_entry, rename_entry, delete_entry, write_file,
-    list_dir, list_subdirs, copy_entries, move_entries,
-    is_archive, read_file, _safe_path,
+    list_dir, list_subdirs, copy_entries, move_entries, chown_entries,
+    infer_home_owner_username, is_archive, read_file, _safe_path,
 )
 
 from ftp_mgr import (check_pureftpd_installed, create_ftp_user, delete_ftp_user, 
@@ -99,6 +99,19 @@ def filemanager_route():
             flash(msg, 'success' if ok else 'danger')
             return redirect(url_for('filemanager.filemanager_route') + f'?path={quote(redirect_path)}')
 
+        elif action == 'chown':
+            if session.get('role') != 'admin':
+                flash('Access denied: Admin privileges required to change ownership.', 'danger')
+                return redirect(url_for('filemanager.filemanager_route') + f'?path={quote(redirect_path)}')
+            source_dir = request.form.get('source_dir') or path
+            names = request.form.getlist('names')
+            owner = request.form.get('owner', '')
+            group = request.form.get('group', '')
+            recursive = request.form.get('recursive') == '1'
+            ok, msg = chown_entries(source_dir, names, owner, group=group, recursive=recursive)
+            flash(msg, 'success' if ok else 'danger')
+            return redirect(url_for('filemanager.filemanager_route') + f'?path={quote(redirect_path)}')
+
     data, err = list_dir(path)
     if err:
         flash(err, 'danger')
@@ -109,10 +122,17 @@ def filemanager_route():
     for e in data['entries']:
         e['is_archive'] = not e['is_dir'] and is_archive(e['name'])
 
+    is_admin = session.get('role') == 'admin'
+    suggested_owner = ''
+    if is_admin:
+        suggested_owner = infer_home_owner_username(os.path.join(data['path'], '_')) or ''
+
     return render_template('filemanager.html',
                            current_path=data['path'],
                            parent_path=data['parent'],
                            root_dir=data.get('root_dir', root),
+                           is_admin=is_admin,
+                           suggested_owner=suggested_owner,
                            entries=data['entries'])
 
 @filemanager_bp.route('/filemanager/read')

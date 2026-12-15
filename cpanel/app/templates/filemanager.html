@@ -60,6 +60,10 @@
         class="fas fa-arrows-alt me-1"></i> Move</button>
     <button class="btn btn-sm btn-outline-warning" id="compressBtn" onclick="showCompressModal()" disabled><i
         class="fas fa-file-archive me-1"></i> Compress</button>
+    {% if is_admin %}
+    <button class="btn btn-sm btn-outline-primary" id="chownBtn" onclick="showBulkChownModal()" disabled><i
+        class="fas fa-user-cog me-1"></i> Owner</button>
+    {% endif %}
     <a href="{{ url_for('filemanager.filemanager_route') }}?path={{ parent_path|urlencode }}"
       class="btn btn-sm btn-outline-secondary {% if current_path == root_dir %}disabled{% endif %}">
       <i class="fas fa-arrow-up me-1"></i> Up
@@ -129,6 +133,11 @@
                 <button class="btn btn-sm btn-outline-secondary"
                   onclick="showTransferModal('move', [{{ e.name|tojson }}])" title="Move"><i
                     class="fas fa-arrows-alt"></i></button>
+                {% if is_admin %}
+                <button class="btn btn-sm btn-outline-primary"
+                  onclick="showChownModal([{{ e.name|tojson }}], {{ e.owner|tojson }}, {{ e.group|tojson }})" title="Change Owner"><i
+                    class="fas fa-user-cog"></i></button>
+                {% endif %}
                 <button class="btn btn-sm btn-outline-warning"
                   onclick="showRenameModal({{ e.path|tojson }}, {{ e.name|tojson }})" title="Rename"><i
                     class="fas fa-pen"></i></button>
@@ -294,6 +303,48 @@
   </div>
 </div>
 
+<!-- Change Owner Modal (Admin Only) -->
+{% if is_admin %}
+<div class="modal fade" id="chownModal" tabindex="-1">
+  <div class="modal-dialog modal-sm">
+    <div class="modal-content">
+      <form method="POST" action="{{ url_for('filemanager.filemanager_route') }}" id="chownForm">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="action" value="chown">
+        <input type="hidden" name="source_dir" value="{{ current_path }}">
+        <input type="hidden" name="redirect_path" value="{{ current_path }}">
+        <div id="chownNamesContainer"></div>
+        <div class="modal-header">
+          <h6 class="modal-title"><i class="fas fa-user-cog me-2 text-primary"></i>Change Ownership</h6>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <div class="alert alert-light border py-2 px-3 small mb-3" id="chownSummary"></div>
+          <div class="mb-3">
+            <label class="form-label fw-semibold small text-muted">Owner (User)</label>
+            <input type="text" class="form-control form-control-sm font-monospace" name="owner" id="chownOwnerInput" required placeholder="e.g. gbyteinfotech">
+          </div>
+          <div class="mb-3">
+            <label class="form-label fw-semibold small text-muted">Group (Optional)</label>
+            <input type="text" class="form-control form-control-sm font-monospace" name="group" id="chownGroupInput" placeholder="Defaults to owner's group">
+          </div>
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" name="recursive" value="1" id="chownRecursive" checked>
+            <label class="form-check-label small text-muted" for="chownRecursive">
+              Apply recursively to subfolders &amp; files
+            </label>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm">Update Owner</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+
 <!-- Rename Modal -->
 <div class="modal fade" id="renameModal" tabindex="-1">
   <div class="modal-dialog modal-sm">
@@ -363,6 +414,7 @@
 
 <script>
   const CURRENT_PATH = {{ current_path|tojson }};
+  const SUGGESTED_OWNER = {{ suggested_owner|default('')|tojson }};
   let transferParentPath = CURRENT_PATH;
 
   // Select all / row checkboxes
@@ -381,6 +433,8 @@
     document.getElementById('compressBtn').disabled = !any;
     document.getElementById('copyBtn').disabled = !any;
     document.getElementById('moveBtn').disabled = !any;
+    const chownBtn = document.getElementById('chownBtn');
+    if (chownBtn) chownBtn.disabled = !any;
   }
 
   function appendHiddenNames(container, names) {
@@ -409,6 +463,26 @@
     const checked = getSelectedNames();
     if (!checked.length) return;
     showTransferModal(mode, checked);
+  }
+
+  function showBulkChownModal() {
+    const checked = getSelectedNames();
+    if (!checked.length) return;
+    showChownModal(checked, SUGGESTED_OWNER, SUGGESTED_OWNER);
+  }
+
+  function showChownModal(names, currentOwner, currentGroup) {
+    const modalEl = document.getElementById('chownModal');
+    if (!modalEl || !names || !names.length) return;
+    appendHiddenNames(document.getElementById('chownNamesContainer'), names);
+    const preview = names.slice(0, 4).join(', ') + (names.length > 4 ? ` (+${names.length - 4} more)` : '');
+    document.getElementById('chownSummary').textContent = `${names.length} item${names.length === 1 ? '' : 's'} selected: ${preview}`;
+    const defaultOwner = SUGGESTED_OWNER || currentOwner || '';
+    const defaultGroup = SUGGESTED_OWNER || currentGroup || defaultOwner;
+    document.getElementById('chownOwnerInput').value = defaultOwner;
+    document.getElementById('chownGroupInput').value = defaultGroup;
+    document.getElementById('chownRecursive').checked = true;
+    new bootstrap.Modal(modalEl).show();
   }
 
   function showTransferModal(mode, names) {

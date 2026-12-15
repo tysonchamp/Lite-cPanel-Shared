@@ -60,29 +60,56 @@ def _safe_path(path):
     return resolved
 
 
-def _get_session_uid_gid():
-    """Return (uid, gid) for non-admin sessions when running as root, else None."""
+def infer_home_owner_username(target_path):
+    """If target_path is strictly inside /home/<username>/..., return that user's Linux username."""
+    if not target_path or not isinstance(target_path, str):
+        return None
+    abs_path = os.path.abspath(target_path)
+    parts = abs_path.split(os.sep)
+    # ['', 'home', '<username>', '<child>', ...] -> at least 4 segments so /home/<username> itself is excluded
+    if len(parts) < 4 or parts[1] != 'home':
+        return None
+    candidate = parts[2]
+    if not candidate or candidate in ('.', '..'):
+        return None
+    try:
+        pw = pwd.getpwnam(candidate)
+        if pw.pw_uid >= 1000 and os.path.abspath(pw.pw_dir) == f"/home/{candidate}":
+            return candidate
+    except KeyError:
+        pass
+    return None
+
+
+def _get_session_uid_gid(target_path=None):
+    """Return (uid, gid) for file ownership: session user for non-admins, or inferred /home/<user> for admins."""
     try:
         if os.geteuid() != 0:
             return None
         from flask import session
-        if session.get('role') == 'admin':
-            return None
-        username = (session.get('username') or '').strip()
-        if not username:
-            return None
-        pw = pwd.getpwnam(username)
-        return pw.pw_uid, pw.pw_gid
+        role = session.get('role')
+        if role != 'admin':
+            username = (session.get('username') or '').strip()
+            if not username:
+                return None
+            if target_path and os.path.abspath(target_path) == f"/home/{username}":
+                return None
+            pw = pwd.getpwnam(username)
+            return pw.pw_uid, pw.pw_gid
+        if target_path:
+            inferred = infer_home_owner_username(target_path)
+            if inferred:
+                pw = pwd.getpwnam(inferred)
+                return pw.pw_uid, pw.pw_gid
+        return None
     except Exception:
         return None
 
 
-def _chown_for_session(target_path, recursive=False):
-    """Ensure newly created/uploaded/copied/extracted files belong to the logged-in shared user."""
-    ids = _get_session_uid_gid()
-    if not ids or not target_path:
+def _apply_lchown(target_path, uid, gid, recursive=False):
+    """Apply os.lchown to target_path and optionally all descendants without following symlinks."""
+    if not target_path:
         return
-    uid, gid = ids
     try:
         os.lchown(target_path, uid, gid)
     except OSError:
@@ -99,6 +126,14 @@ def _chown_for_session(target_path, recursive=False):
                     os.lchown(os.path.join(dirpath, fname), uid, gid)
                 except OSError:
                     pass
+
+
+def _chown_for_session(target_path, recursive=False):
+    """Ensure newly created/uploaded/copied/extracted files belong to the appropriate user."""
+    ids = _get_session_uid_gid(target_path)
+    if not ids or not target_path:
+        return
+    _apply_lchown(target_path, ids[0], ids[1], recursive=recursive)
 
 
 def list_dir(path):
@@ -421,6 +456,42 @@ def move_entries(source_dir, names, dest_dir, overwrite=False):
     return _transfer_entries(source_dir, names, dest_dir, mode='move', overwrite=overwrite)
 
 
+def chown_entries(source_dir, names, owner, group=None, recursive=True):
+    """Change user/group ownership on selected files or directories (admin-only)."""
+    safe_src_dir, items, err = _resolve_source_entries(source_dir, names)
+    if err:
+        return False, err
+
+    owner_clean = (owner or '').strip()
+    if not owner_clean:
+        return False, "Owner username is required."
+    try:
+        pw = pwd.getpwnam(owner_clean)
+    except KeyError:
+        return False, f"System user '{owner_clean}' does not exist."
+
+    group_clean = (group or '').strip()
+    if group_clean:
+        try:
+            gr = grp.getgrnam(group_clean)
+            gid = gr.gr_gid
+            group_label = gr.gr_name
+        except KeyError:
+            return False, f"System group '{group_clean}' does not exist."
+    else:
+        gid = pw.pw_gid
+        try:
+            group_label = grp.getgrgid(gid).gr_name
+        except KeyError:
+            group_label = str(gid)
+
+    for _, src in items:
+        _apply_lchown(src, pw.pw_uid, gid, recursive=recursive)
+
+    label = "item" if len(items) == 1 else "items"
+    return True, f"Ownership updated to {pw.pw_name}:{group_label} for {len(items)} {label}."
+
+
 def compress_entries(parent, names, archive_name, fmt):
     """Compress selected files/folders into an archive inside parent dir."""
     safe_parent = _safe_path(parent)
@@ -534,6 +605,32 @@ def decompress_entry(path, dest_dir=None):
     if not ok_archive:
         return False, err_archive
 
+    extracted_top_names = set()
+    lower = safe.lower()
+    if lower.endswith('.zip'):
+        try:
+            with zipfile.ZipFile(safe, 'r') as zf:
+                for info in zf.infolist():
+                    top = info.filename.replace('\\', '/').lstrip('./').split('/', 1)[0]
+                    if top:
+                        extracted_top_names.add(top)
+        except Exception:
+            pass
+    elif any(lower.endswith(ext) for ext in ('.tar.gz', '.tgz', '.tar.bz2', '.tar.xz', '.tar')):
+        try:
+            with tarfile.open(safe, 'r:*') as tf:
+                for member in tf.getmembers():
+                    top = member.name.lstrip('./').split('/', 1)[0]
+                    if top:
+                        extracted_top_names.add(top)
+        except Exception:
+            pass
+    else:
+        for ext in ('.gz', '.bz2', '.xz'):
+            if lower.endswith(ext):
+                extracted_top_names.add(os.path.basename(safe)[:-len(ext)])
+                break
+
     name = safe.lower()
     try:
         if name.endswith('.zip'):
@@ -558,7 +655,11 @@ def decompress_entry(path, dest_dir=None):
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode != 0:
             return False, res.stderr.strip() or "Extraction failed."
-        _chown_for_session(extract_to, recursive=True)
+        if extracted_top_names:
+            for top_name in extracted_top_names:
+                _chown_for_session(os.path.join(extract_to, top_name), recursive=True)
+        else:
+            _chown_for_session(extract_to, recursive=True)
         return True, "Extracted successfully."
     except Exception as e:
         return False, str(e)
