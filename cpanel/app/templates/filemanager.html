@@ -74,9 +74,10 @@
         <thead class="table-light">
           <tr>
             <th style="width:32px"><input type="checkbox" id="selectAll" title="Select all"></th>
-            <th style="width:38%">Name</th>
+            <th style="width:34%">Name</th>
             <th>Size</th>
             <th>Permissions</th>
+            <th>Owner : Group</th>
             <th>Modified</th>
             <th class="text-end">Actions</th>
           </tr>
@@ -107,6 +108,7 @@
               {% else %}—{% endif %}
             </td>
             <td><code class="small">{{ e.perms }}</code></td>
+            <td><span class="badge bg-light text-dark border font-monospace">{{ e.owner }}:{{ e.group }}</span></td>
             <td class="text-muted">{{ e.mtime|int|datetimeformat }}</td>
             <td class="text-end">
               <div class="d-flex gap-1 justify-content-end">
@@ -139,7 +141,7 @@
           </tr>
           {% else %}
           <tr>
-            <td colspan="6" class="text-center text-muted py-4">This folder is empty.</td>
+            <td colspan="7" class="text-center text-muted py-4">This folder is empty.</td>
           </tr>
           {% endfor %}
         </tbody>

@@ -1,3 +1,4 @@
+import grp
 import os
 import pwd
 import shutil
@@ -109,12 +110,24 @@ def list_dir(path):
         return None, "Invalid or inaccessible path."
     try:
         entries = []
+        uid_cache = {}
+        gid_cache = {}
         for name in sorted(os.listdir(safe)):
             full = os.path.join(safe, name)
             try:
                 st = os.lstat(full)
                 is_link = os.path.islink(full)
                 is_dir = os.path.isdir(full) and not is_link
+                if st.st_uid not in uid_cache:
+                    try:
+                        uid_cache[st.st_uid] = pwd.getpwuid(st.st_uid).pw_name
+                    except KeyError:
+                        uid_cache[st.st_uid] = str(st.st_uid)
+                if st.st_gid not in gid_cache:
+                    try:
+                        gid_cache[st.st_gid] = grp.getgrgid(st.st_gid).gr_name
+                    except KeyError:
+                        gid_cache[st.st_gid] = str(st.st_gid)
                 entries.append({
                     'name': name,
                     'path': full,
@@ -123,6 +136,8 @@ def list_dir(path):
                     'size': st.st_size if not is_dir else None,
                     'mtime': st.st_mtime,
                     'perms': oct(st.st_mode)[-3:],
+                    'owner': uid_cache[st.st_uid],
+                    'group': gid_cache[st.st_gid],
                 })
             except Exception:
                 continue
