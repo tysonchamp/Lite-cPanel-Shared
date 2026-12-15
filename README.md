@@ -234,7 +234,7 @@ All stacks include **MariaDB**, **phpMyAdmin**, and optional **MongoDB**.
 ### Step 1 — Clone the repository
 
 ```bash
-git clone https://github.com/tysonchamp/Lite-cPanel-Shared.git
+git clone https://github.com/litecpanel/Lite-cPanel-Shared.git
 cd Lite-cPanel-Shared
 ```
 
