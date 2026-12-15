@@ -1,12 +1,55 @@
+"""Backup configuration, scheduling, and local backup management."""
+
 import os
 import json
+import shutil
 import subprocess
 from datetime import datetime
 from cron_mgr import get_raw_crontab, write_raw_crontab
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-CONFIG_FILE = os.path.join(BASE_DIR, 'backup_config.json')
+LEGACY_CONFIG_FILE = os.path.join(BASE_DIR, 'backup_config.json')
+if os.geteuid() == 0:
+    DATA_DIR = '/var/lib/lite-cpanel'
+else:
+    DATA_DIR = os.path.join(BASE_DIR, 'data')
+CONFIG_FILE = os.path.join(DATA_DIR, 'backup_config.json')
 BACKUP_DIR = '/backup'
+
+def ensure_backup_config_migrated():
+    """
+    Stores backup configuration outside the Git repository so panel updates
+    (git stash / git clean / git pull) never overwrite or reset user settings.
+    Migrates any legacy config from cpanel/app/backup_config.json on first access.
+    """
+    os.makedirs(os.path.dirname(CONFIG_FILE), mode=0o700, exist_ok=True)
+    if not os.path.exists(CONFIG_FILE) and os.path.exists(LEGACY_CONFIG_FILE):
+        try:
+            shutil.copy2(LEGACY_CONFIG_FILE, CONFIG_FILE)
+            if os.geteuid() == 0:
+                os.chmod(CONFIG_FILE, 0o600)
+        except Exception:
+            pass
+    return CONFIG_FILE
+
+BACKUP_SCHEDULE_PRESETS = [
+    ("disabled", "Disabled (Manual Backups Only)"),
+    ("0 * * * *", "Every 1 Hour (at :00)"),
+    ("0 */2 * * *", "Every 2 Hours"),
+    ("0 */3 * * *", "Every 3 Hours"),
+    ("0 */6 * * *", "Every 6 Hours"),
+    ("0 */12 * * *", "Every 12 Hours"),
+    ("0 0 * * *", "Daily at 12:00 AM (Midnight)"),
+    ("0 2 * * *", "Daily at 2:00 AM (Recommended)"),
+    ("0 4 * * *", "Daily at 4:00 AM"),
+    ("0 2 * * 0", "Weekly (Every Sunday at 2:00 AM)"),
+    ("0 2 1 * *", "Monthly (1st of Month at 2:00 AM)"),
+]
+ALLOWED_BACKUP_CRONS = {val for val, _ in BACKUP_SCHEDULE_PRESETS if val != "disabled"} | {""}
+
+def get_backup_schedule_presets():
+    """Returns predefined safe backup schedule options."""
+    return BACKUP_SCHEDULE_PRESETS
 
 def get_backup_settings():
     default_settings = {
@@ -23,13 +66,16 @@ def get_backup_settings():
         "s3_secret_key": "",
         "s3_bucket": "",
         "s3_region": "sfo3",
+        "s3_path": "",
+        "s3_retention_days": "",
         "retention_days": 7,
         "schedule": "0 2 * * *"
     }
     
-    if os.path.exists(CONFIG_FILE):
+    cfg_file = ensure_backup_config_migrated()
+    if os.path.exists(cfg_file):
         try:
-            with open(CONFIG_FILE, 'r') as f:
+            with open(cfg_file, 'r') as f:
                 settings = json.load(f)
                 # Merge defaults to handle missing keys
                 default_settings.update(settings)
@@ -40,8 +86,17 @@ def get_backup_settings():
 
 def save_backup_settings(settings):
     try:
-        with open(CONFIG_FILE, 'w') as f:
+        raw_schedule = (settings.get('schedule') or '').strip()
+        schedule = '' if raw_schedule == 'disabled' else raw_schedule
+        if schedule not in ALLOWED_BACKUP_CRONS:
+            return False, "Invalid backup schedule selected. Please choose one of the predefined intervals."
+        settings['schedule'] = schedule
+
+        cfg_file = ensure_backup_config_migrated()
+        with open(cfg_file, 'w') as f:
             json.dump(settings, f, indent=4)
+        if os.geteuid() == 0:
+            os.chmod(cfg_file, 0o600)
             
         _update_backup_cron(settings['schedule'])
         return True, "Backup settings saved successfully."

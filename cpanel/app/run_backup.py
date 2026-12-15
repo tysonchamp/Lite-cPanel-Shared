@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import json
 import subprocess
@@ -6,7 +7,7 @@ import tarfile
 import time
 import ftplib
 import shutil
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 try:
     import boto3
@@ -14,7 +15,10 @@ except ImportError:
     boto3 = None
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-CONFIG_FILE = os.path.join(BASE_DIR, 'backup_config.json')
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+import backup_mgr
+
 PASSWORDS_FILE = '/var/lib/lite-cpanel/.passwords'
 BACKUP_DIR = '/backup'
 TEMP_DIR = '/tmp/lite_cpanel_backups'
@@ -24,9 +28,10 @@ def log(msg):
     sys.stdout.flush()
 
 def get_settings():
-    if os.path.exists(CONFIG_FILE):
+    cfg_file = backup_mgr.ensure_backup_config_migrated()
+    if os.path.exists(cfg_file):
         try:
-            with open(CONFIG_FILE, 'r') as f:
+            with open(cfg_file, 'r') as f:
                 return json.load(f)
         except Exception as e:
             log(f"Error reading config: {e}")
@@ -41,6 +46,54 @@ def get_mysql_password():
                     password = line.split(':', 1)[1].strip()
                     break
     return password
+
+BACKUP_TIMESTAMP_RE = re.compile(r'-\d{8}-\d{6}\.(?:sql|tar\.gz)$')
+
+def normalize_s3_prefix(raw_path):
+    """Normalizes an S3 folder prefix into 'dir/sub' or '' for bucket root."""
+    if not raw_path:
+        return ''
+    parts = [p for p in str(raw_path).strip().replace('\\', '/').split('/') if p and p not in ('.', '..')]
+    return '/'.join(parts)
+
+def cleanup_s3_backups(client, bucket, s3_prefix, retention_days):
+    """Deletes expired Lite-cPanel backup objects in S3/Spaces under s3_prefix."""
+    if retention_days <= 0:
+        return
+
+    log(f"Cleaning up S3 backups older than {retention_days} days in '{bucket}/{s3_prefix or ''}'...")
+    cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
+    list_prefix = f"{s3_prefix}/" if s3_prefix else ""
+
+    paginator = client.get_paginator('list_objects_v2')
+    to_delete = []
+
+    for page in paginator.paginate(Bucket=bucket, Prefix=list_prefix):
+        for obj in page.get('Contents', []):
+            key = obj.get('Key', '')
+            if not BACKUP_TIMESTAMP_RE.search(key):
+                continue
+
+            last_modified = obj.get('LastModified')
+            if not last_modified:
+                continue
+            if last_modified.tzinfo is None:
+                last_modified = last_modified.replace(tzinfo=timezone.utc)
+
+            if last_modified < cutoff:
+                to_delete.append({'Key': key})
+
+    if not to_delete:
+        log("No expired S3 backups found.")
+        return
+
+    for i in range(0, len(to_delete), 1000):
+        batch = to_delete[i:i + 1000]
+        res = client.delete_objects(Bucket=bucket, Delete={'Objects': batch})
+        for deleted in res.get('Deleted', []):
+            log(f"Deleted old S3 backup: {deleted.get('Key')}")
+        for err in res.get('Errors', []):
+            log(f"Failed to delete S3 backup {err.get('Key')}: {err.get('Message')}")
 
 def cleanup_local_backups(retention_days):
     if not os.path.exists(BACKUP_DIR):
@@ -114,6 +167,25 @@ def run_backup():
                 except Exception as e:
                     log(f"Archive creation failed for {domain}: {e}")
 
+    # 3b. Create Tar Archives for shared user web roots (/home/<user>/public_html)
+    if os.path.exists('/home'):
+        for username in sorted(os.listdir('/home')):
+            user_home = os.path.join('/home', username)
+            if not os.path.isdir(user_home) or os.path.islink(user_home):
+                continue
+            pub_html = os.path.join(user_home, 'public_html')
+            if not os.path.isdir(pub_html) or os.path.islink(pub_html):
+                continue
+            user_temp_dir = os.path.join(TEMP_DIR, 'accounts', username)
+            os.makedirs(user_temp_dir, exist_ok=True)
+            temp_tar_file = os.path.join(user_temp_dir, f"{username}-{timestamp}.tar.gz")
+            try:
+                with tarfile.open(temp_tar_file, "w:gz") as tar:
+                    tar.add(pub_html, arcname=os.path.join(username, 'public_html'))
+                log(f"Archive created for shared account: {username}")
+            except Exception as e:
+                log(f"Archive creation failed for shared account {username}: {e}")
+
     # 4. Storage Handling
     if settings.get('local_enabled', True):
         log("Saving to local /backup directory...")
@@ -178,11 +250,12 @@ def run_backup():
             log("Error: boto3 is not installed. Run 'pip install boto3' first.")
         else:
             try:
-                endpoint = settings.get('s3_endpoint')
+                endpoint = (settings.get('s3_endpoint') or '').strip() or None
                 access_key = settings.get('s3_access_key')
                 secret_key = settings.get('s3_secret_key')
-                bucket = settings.get('s3_bucket')
-                region = settings.get('s3_region')
+                bucket = (settings.get('s3_bucket') or '').strip()
+                region = (settings.get('s3_region') or '').strip() or None
+                s3_prefix = normalize_s3_prefix(settings.get('s3_path', ''))
                 
                 session = boto3.session.Session()
                 client = session.client('s3',
@@ -194,10 +267,19 @@ def run_backup():
                 for root, dirs, files in os.walk(TEMP_DIR):
                     for f in files:
                         rel_dir = os.path.relpath(root, TEMP_DIR).replace('\\', '/')
-                        s3_key = f"{rel_dir}/{f}" if rel_dir != '.' else f
+                        rel_key = f"{rel_dir}/{f}" if rel_dir != '.' else f
+                        s3_key = f"{s3_prefix}/{rel_key}" if s3_prefix else rel_key
                         temp_file = os.path.join(root, f)
                         client.upload_file(temp_file, bucket, s3_key)
                 log("S3 upload completed successfully.")
+
+                s3_ret_raw = settings.get('s3_retention_days')
+                if s3_ret_raw in (None, ''):
+                    s3_retention = int(settings.get('retention_days', 7) or 7)
+                else:
+                    s3_retention = int(s3_ret_raw)
+                if s3_retention > 0:
+                    cleanup_s3_backups(client, bucket, s3_prefix, s3_retention)
             except Exception as e:
                 log(f"S3 upload failed: {e}")
 

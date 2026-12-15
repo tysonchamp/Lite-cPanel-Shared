@@ -3,7 +3,9 @@ from auth import login_required, admin_required, change_system_password
 import socket
 
 from cron_mgr import get_cron_jobs, add_cron_job, delete_cron_job, enable_ssl_renewal
-from backup_mgr import get_backup_settings, save_backup_settings, trigger_manual_backup, get_local_backups, delete_local_backup
+from backup_mgr import (get_backup_settings, save_backup_settings, trigger_manual_backup,
+                        get_local_backups, delete_local_backup,
+                        get_backup_schedule_presets, ALLOWED_BACKUP_CRONS)
 from csf_mgr import (check_csf_installed, get_csf_status, csf_action, csf_ip_action, csf_temp_ip_action,
                            get_csf_file, save_csf_file, get_csf_temp_entries,
                            get_open_ports, get_csf_conf_settings, save_csf_conf_key, remove_from_csf_file)
@@ -63,11 +65,25 @@ def cron():
 
 @system_bp.route('/backups', methods=['GET', 'POST'])
 @login_required
+@admin_required
 def backups():
     if request.method == 'POST':
         action = request.form.get('action')
         
         if action == 'save_settings':
+            raw_s3_ret = (request.form.get('s3_retention_days') or '').strip()
+            s3_retention_days = ''
+            if raw_s3_ret:
+                try:
+                    s3_retention_days = max(0, int(raw_s3_ret))
+                except ValueError:
+                    s3_retention_days = ''
+
+            try:
+                retention_days = max(1, int(request.form.get('retention_days') or 7))
+            except ValueError:
+                retention_days = 7
+
             settings = {
                 'local_enabled': request.form.get('local_enabled') == 'yes',
                 'ftp_enabled': request.form.get('ftp_enabled') == 'yes',
@@ -80,9 +96,11 @@ def backups():
                 's3_endpoint': request.form.get('s3_endpoint', ''),
                 's3_access_key': request.form.get('s3_access_key', ''),
                 's3_secret_key': request.form.get('s3_secret_key', ''),
-                's3_bucket': request.form.get('s3_bucket', ''),
-                's3_region': request.form.get('s3_region', ''),
-                'retention_days': int(request.form.get('retention_days', 7)),
+                's3_bucket': request.form.get('s3_bucket', '').strip(),
+                's3_region': request.form.get('s3_region', '').strip(),
+                's3_path': request.form.get('s3_path', '').strip().strip('/'),
+                's3_retention_days': s3_retention_days,
+                'retention_days': retention_days,
                 'schedule': request.form.get('schedule', '').strip()
             }
             success, msg = save_backup_settings(settings)
@@ -101,7 +119,15 @@ def backups():
 
     settings = get_backup_settings()
     local_backups = get_local_backups()
-    return render_template('backups.html', settings=settings, local_backups=local_backups)
+    schedule_presets = get_backup_schedule_presets()
+    is_legacy_schedule = bool(settings.get('schedule')) and settings.get('schedule') not in ALLOWED_BACKUP_CRONS
+    return render_template(
+        'backups.html',
+        settings=settings,
+        local_backups=local_backups,
+        schedule_presets=schedule_presets,
+        is_legacy_schedule=is_legacy_schedule
+    )
 
 @system_bp.route('/firewall', methods=['GET', 'POST'])
 @login_required
