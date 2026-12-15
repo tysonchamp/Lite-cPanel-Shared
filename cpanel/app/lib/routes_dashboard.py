@@ -189,14 +189,73 @@ def dashboard():
         for host in get_virtual_hosts(session.get('role'), session.get('username')): user_domains.add(host['domain'])
         traffic_stats = [t for t in traffic_stats if t['domain'] in user_domains]
 
-    ssh_logins = DASHBOARD_CACHE.get('security_events', [])
+    ssh_logins = DASHBOARD_CACHE.get('security_events', []) if session.get('role') == 'admin' else []
 
     ports = []
-    try:
-        for conn in psutil.net_connections(kind='inet'):
-            if conn.status == 'LISTEN': ports.append(conn.laddr.port)
-        ports = sorted(list(set(ports)))
-    except: pass
+    if session.get('role') == 'admin':
+        try:
+            for conn in psutil.net_connections(kind='inet'):
+                if conn.status == 'LISTEN': ports.append(conn.laddr.port)
+            ports = sorted(list(set(ports)))
+        except: pass
+
+    user_summary = None
+    if session.get('role') != 'admin':
+        username = session.get('username')
+        udata = {}
+        limits = {}
+        isolated = False
+        home_disk_mb = None
+        try:
+            from hosting_mgr import get_user_data, get_user_plan_limits, MAIN_DOMAIN_TYPE_LABELS
+            udata = get_user_data(username) or {}
+            limits = get_user_plan_limits(username) or {}
+        except Exception:
+            MAIN_DOMAIN_TYPE_LABELS = {'domains': 'PHP / HTML', 'nextjs_apps': 'Next.js', 'docker_apps': 'Docker'}
+
+        try:
+            import isolation_mgr
+            isolated = isolation_mgr.is_user_isolated(username)
+        except Exception:
+            pass
+
+        home_dir = f"/home/{username}" if username else ""
+        if home_dir and os.path.isdir(home_dir):
+            try:
+                du_res = subprocess.run(['du', '-sm', home_dir], capture_output=True, text=True, timeout=2)
+                if du_res.returncode == 0 and du_res.stdout.strip():
+                    home_disk_mb = int(du_res.stdout.strip().split()[0])
+            except Exception:
+                pass
+
+        mtype = udata.get('main_domain_type') or 'domains'
+        user_summary = {
+            'username': username,
+            'plan': udata.get('plan') or 'Standard',
+            'main_domain': udata.get('main_domain') or '',
+            'main_domain_type': mtype,
+            'main_domain_type_label': MAIN_DOMAIN_TYPE_LABELS.get(mtype, 'PHP / HTML'),
+            'home_dir': home_dir,
+            'home_disk_mb': home_disk_mb,
+            'isolated': isolated,
+            'counts': {
+                'domains': len(udata.get('domains') or []),
+                'databases': len(udata.get('databases') or []),
+                'mongodb': len(udata.get('mongodb') or []),
+                'nextjs_apps': len(udata.get('nextjs_apps') or []),
+                'docker_apps': len(udata.get('docker_apps') or []),
+            },
+            'limits': {
+                'max_domains': limits.get('max_domains', 0),
+                'max_databases': limits.get('max_databases', 0),
+                'max_mongodb': limits.get('max_mongodb', 0),
+                'max_nextjs': limits.get('max_nextjs', 0),
+                'max_docker': limits.get('max_docker', 0),
+                'cpu_quota_percent': limits.get('cpu_quota_percent', 100),
+                'memory_max_mb': limits.get('memory_max_mb', 1024),
+                'tasks_max': limits.get('tasks_max', 128),
+            },
+        }
 
     server_info = {
         'hostname': hostname,
@@ -215,7 +274,7 @@ def dashboard():
         'last_backup': "Check Backups Page"
     }
 
-    return render_template('dashboard.html', server_info=server_info, stats=stats, traffic_stats=traffic_stats)
+    return render_template('dashboard.html', server_info=server_info, stats=stats, traffic_stats=traffic_stats, user_summary=user_summary)
 
 @dashboard_bp.route('/traffic')
 @login_required
@@ -385,21 +444,22 @@ def traffic_report(domain):
 @login_required
 def api_sysinfo():
     load1, load5, load15 = os.getloadavg()
-    res = subprocess.run(['ps', 'aux', '--sort=-%cpu'], capture_output=True, text=True)
-    lines = res.stdout.strip().split('\n')
     processes = []
-    for line in lines[1:11]:
-        parts = line.split(None, 10)
-        if len(parts) == 11:
-            cmd = parts[10]
-            if len(cmd) > 50: cmd = cmd[:47] + '...'
-            processes.append({
-                'user': parts[0],
-                'pid': parts[1],
-                'cpu': parts[2],
-                'mem': parts[3],
-                'name': cmd
-            })
+    if session.get('role') == 'admin':
+        res = subprocess.run(['ps', 'aux', '--sort=-%cpu'], capture_output=True, text=True)
+        lines = res.stdout.strip().split('\n')
+        for line in lines[1:11]:
+            parts = line.split(None, 10)
+            if len(parts) == 11:
+                cmd = parts[10]
+                if len(cmd) > 50: cmd = cmd[:47] + '...'
+                processes.append({
+                    'user': parts[0],
+                    'pid': parts[1],
+                    'cpu': parts[2],
+                    'mem': parts[3],
+                    'name': cmd
+                })
             
     cpu_percent = psutil.cpu_percent(interval=None)
     mem = psutil.virtual_memory()
