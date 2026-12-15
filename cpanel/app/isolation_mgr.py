@@ -355,12 +355,20 @@ profile lite-cpanel-user-node flags=(attach_disconnected,mediate_deleted) {
   deny network packet,
   deny ptrace,
 
-  /home/** rwkix,
+  /home/** mrwkix,
+  /tmp/** mrwk,
   /run/lite-nextjs/** rwk,
+  /bin/sh rix,
+  /bin/dash rix,
+  /bin/bash rix,
+  /usr/bin/env rix,
   /usr/bin/node* mrix,
+  /usr/bin/npm rix,
   /usr/local/bin/node* mrix,
+  /usr/local/bin/npm rix,
   /usr/local/lite-node/** mrix,
-  /usr/lib/node_modules/** r,
+  /usr/lib/node_modules/** mr,
+  /usr/local/lib/node_modules/** mr,
 
   deny /etc/shadow r,
   deny /etc/gshadow r,
@@ -819,7 +827,18 @@ def _resolve_nextjs_exec(app_path, port):
         npm_bin = shutil.which("npm") or "/usr/bin/npm"
 
     next_bin = os.path.join(app_path, "node_modules", ".bin", "next")
-    if os.path.exists(next_bin):
+    pkg_json = os.path.join(app_path, "package.json")
+    custom_start = False
+    if os.path.isfile(pkg_json):
+        try:
+            with open(pkg_json, "r") as f:
+                start_script = str((json.load(f).get("scripts") or {}).get("start") or "")
+            if start_script and "next" not in start_script:
+                custom_start = True
+        except Exception:
+            pass
+
+    if os.path.exists(next_bin) and not custom_start:
         return f"{node_bin} {next_bin} start -p {int(port)}", node_bin, None
     return f"{npm_bin} start -- -p {int(port)}", node_bin, None
 
@@ -875,8 +894,8 @@ def provision_user_nextjs_service(username, domain, app_path, port, plan_limits=
         "ProtectSystem=strict\n"
         "ProtectHome=tmpfs\n"
         f"BindPaths={home_dir}\n"
-        "BindReadOnlyPaths=/etc/ssl/certs /etc/resolv.conf\n"
-        "InaccessiblePaths=/root /var/lib/lite-cpanel /etc/shadow /etc/mysql /etc/letsencrypt\n"
+        "BindReadOnlyPaths=-/etc/ssl/certs -/etc/resolv.conf\n"
+        "InaccessiblePaths=-/root -/var/lib/lite-cpanel -/etc/shadow -/etc/mysql -/etc/letsencrypt\n"
         "PrivateTmp=yes\n"
         "PrivateDevices=yes\n"
         "ProtectKernelTunables=yes\n"
@@ -897,9 +916,18 @@ def provision_user_nextjs_service(username, domain, app_path, port, plan_limits=
         f.write(unit_content)
 
     apply_user_cgroups(username, plan_limits=plan_limits)
+    try:
+        from process_mgr import list_processes, manage_process
+        if any(p.get("name") == domain for p in list_processes()):
+            manage_process("delete", domain)
+    except Exception:
+        pass
+
     if shutil.which("systemctl"):
+        subprocess.run(["systemctl", "stop", service_name], capture_output=True, check=False)
         subprocess.run(["systemctl", "daemon-reload"], capture_output=True, check=False)
-        res = subprocess.run(["systemctl", "enable", "--now", service_name], capture_output=True, text=True)
+        res = subprocess.run(["systemctl", "restart", service_name], capture_output=True, text=True)
+        subprocess.run(["systemctl", "enable", service_name], capture_output=True, text=True)
         if res.returncode != 0:
             return False, f"Failed to start {service_name}: {(res.stderr or res.stdout).strip()}"
 
