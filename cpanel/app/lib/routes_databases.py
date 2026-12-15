@@ -1,10 +1,31 @@
-from flask import Blueprint, render_template, request, redirect, url_for, session, flash
+import os
+import re
+import uuid
+from flask import Blueprint, render_template, request, redirect, url_for, session, flash, jsonify
 from auth import login_required
 from security_mgr import validate_input
 
-from database_mgr import (get_databases, get_database_details, create_database,
-                           delete_database, setup_phpmyadmin_signon,
-                           change_user_password, update_user_host)
+from database_mgr import (
+    SYSTEM_USERS,
+    IMPORT_STAGING_DIR,
+    get_databases,
+    get_database_details,
+    create_database,
+    delete_database,
+    setup_phpmyadmin_signon,
+    change_user_password,
+    update_user_host,
+    attach_user_to_db,
+    set_user_permissions,
+    detach_user_from_db,
+    get_all_mysql_users,
+    delete_mysql_user,
+    get_all_users_details,
+    resolve_import_source_path,
+    list_importable_home_files,
+    start_database_import_job,
+    get_import_job_status,
+)
 
 from mongodb_mgr import (check_mongodb_installed, install_mongodb, get_databases as get_mongo_dbs,
                          create_database as create_mongo_db, delete_database as delete_mongo_db,
@@ -14,64 +35,264 @@ from mongodb_mgr import (check_mongodb_installed, install_mongodb, get_databases
                          get_mongo_express_credentials)
 
 databases_bp = Blueprint('databases', __name__)
+_MYSQL_HOST_RE = re.compile(r'^[a-zA-Z0-9_\.\-:%]+$')
+
 
 @databases_bp.route('/databases', methods=['GET', 'POST'])
 @login_required
 def databases():
+    role = session.get('role')
+    username = session.get('username')
+
     if request.method == 'POST':
         action = request.form.get('action')
+        target_user = (request.form.get('db_user') or '').strip().lower()
+        if target_user and target_user in [s.lower() for s in SYSTEM_USERS]:
+            flash("Protected system accounts (mysql, mariadb.sys, admin, root) cannot be modified or deleted.", "danger")
+            return redirect(url_for('databases.databases'))
 
         if action == 'create':
-            db_name = request.form.get('db_name')
-            db_user = request.form.get('db_user')
+            db_name = (request.form.get('db_name') or '').strip()
+            db_user = (request.form.get('db_user') or '').strip()
             db_pass = request.form.get('db_pass')
-            
+
             v1, e1 = validate_input(db_name, 'db_name')
             v2, e2 = validate_input(db_user, 'username')
             if not v1 or not v2:
                 flash(f"Validation failed: {e1 or e2}", "danger")
                 return redirect(url_for('databases.databases'))
 
-            success, message = create_database(db_name, db_user, db_pass, session.get('role'), session.get('username'))
+            success, message = create_database(db_name, db_user, db_pass, role, username)
             flash(message, 'success' if success else 'danger')
 
         elif action == 'delete':
-            db_name = request.form.get('db_name')
+            db_name = (request.form.get('db_name') or '').strip()
             v, e = validate_input(db_name, 'db_name')
             if not v:
                 flash(f"Validation failed: {e}", "danger")
                 return redirect(url_for('databases.databases'))
-            success, message = delete_database(db_name)
+            success, message = delete_database(db_name, role=role, username=username)
             flash(message, 'success' if success else 'danger')
 
         elif action == 'change_password':
-            db_user = request.form.get('db_user')
-            host    = request.form.get('host')
-            new_pw  = request.form.get('new_password')
+            db_user = (request.form.get('db_user') or '').strip()
+            host = (request.form.get('host') or 'localhost').strip()
+            new_pw = request.form.get('new_password') or ''
             v, e = validate_input(db_user, 'username')
             if not v:
                 flash(f"Validation failed: {e}", "danger")
                 return redirect(url_for('databases.databases'))
-            success, message = change_user_password(db_user, host, new_pw)
+            if not host or not _MYSQL_HOST_RE.match(host):
+                flash("Invalid host specification.", "danger")
+                return redirect(url_for('databases.databases'))
+            if not new_pw:
+                flash("New password cannot be empty.", "danger")
+                return redirect(url_for('databases.databases'))
+            success, message = change_user_password(db_user, host, new_pw, role=role, username=username)
             flash(message, 'success' if success else 'danger')
 
         elif action == 'update_host':
-            db_name  = request.form.get('db_name')
-            db_user  = request.form.get('db_user')
-            old_host = request.form.get('old_host')
-            new_host = request.form.get('new_host')
-            v, e = validate_input(db_name, 'db_name')
+            db_name = (request.form.get('db_name') or '').strip()
+            db_user = (request.form.get('db_user') or '').strip()
+            old_host = (request.form.get('old_host') or '').strip()
+            new_host = (request.form.get('new_host') or '').strip()
+            if db_name:
+                v, e = validate_input(db_name, 'db_name')
+                if not v:
+                    flash(f"Validation failed: {e}", "danger")
+                    return redirect(url_for('databases.databases'))
             v2, e2 = validate_input(db_user, 'username')
-            if not v or not v2:
-                flash(f"Validation failed: {e or e2}", "danger")
+            if not v2:
+                flash(f"Validation failed: {e2}", "danger")
                 return redirect(url_for('databases.databases'))
-            success, message = update_user_host(db_name, db_user, old_host, new_host)
+            if not old_host or not _MYSQL_HOST_RE.match(old_host) or not new_host or not _MYSQL_HOST_RE.match(new_host):
+                flash("Invalid host specification.", "danger")
+                return redirect(url_for('databases.databases'))
+            success, message = update_user_host(db_name, db_user, old_host, new_host, role=role, username=username)
+            flash(message, 'success' if success else 'danger')
+
+        elif action == 'attach_user':
+            db_name = (request.form.get('db_name') or '').strip()
+            db_user = (request.form.get('db_user') or '').strip()
+            db_pass = request.form.get('db_pass')
+            host = (request.form.get('host') or 'localhost').strip()
+            permission = (request.form.get('permission') or 'readonly').strip()
+
+            v1, e1 = validate_input(db_name, 'db_name')
+            v2, e2 = validate_input(db_user, 'username')
+            if not v1 or not v2:
+                flash(f"Validation failed: {e1 or e2}", "danger")
+                return redirect(url_for('databases.databases'))
+            if not host or not _MYSQL_HOST_RE.match(host):
+                flash("Invalid host specification.", "danger")
+                return redirect(url_for('databases.databases'))
+            if permission not in ('readonly', 'readwrite'):
+                flash("Invalid permission selected. Must be Read Only or Read & Write.", "danger")
+                return redirect(url_for('databases.databases'))
+
+            success, message = attach_user_to_db(
+                db_name, db_user, host, db_pass or None, permission, role=role, username=username
+            )
+            flash(message, 'success' if success else 'danger')
+
+        elif action == 'set_permissions':
+            db_name = (request.form.get('db_name') or '').strip()
+            db_user = (request.form.get('db_user') or '').strip()
+            host = (request.form.get('host') or '').strip()
+            permission = (request.form.get('permission') or 'readonly').strip()
+
+            v1, e1 = validate_input(db_name, 'db_name')
+            v2, e2 = validate_input(db_user, 'username')
+            if not v1 or not v2:
+                flash(f"Validation failed: {e1 or e2}", "danger")
+                return redirect(url_for('databases.databases'))
+            if not host or not _MYSQL_HOST_RE.match(host):
+                flash("Invalid host specification.", "danger")
+                return redirect(url_for('databases.databases'))
+            if permission not in ('readonly', 'readwrite'):
+                flash("Invalid permission selected. Must be Read Only or Read & Write.", "danger")
+                return redirect(url_for('databases.databases'))
+
+            success, message = set_user_permissions(db_name, db_user, host, permission, role=role, username=username)
+            flash(message, 'success' if success else 'danger')
+
+        elif action == 'detach_user':
+            db_name = (request.form.get('db_name') or '').strip()
+            db_user = (request.form.get('db_user') or '').strip()
+            host = (request.form.get('host') or '').strip()
+            delete_user = request.form.get('delete_user') == '1'
+
+            v1, e1 = validate_input(db_name, 'db_name')
+            v2, e2 = validate_input(db_user, 'username')
+            if not v1 or not v2:
+                flash(f"Validation failed: {e1 or e2}", "danger")
+                return redirect(url_for('databases.databases'))
+            if not host or not _MYSQL_HOST_RE.match(host):
+                flash("Invalid host specification.", "danger")
+                return redirect(url_for('databases.databases'))
+
+            success, message = detach_user_from_db(
+                db_name, db_user, host, delete_user=delete_user, role=role, username=username
+            )
+            flash(message, 'success' if success else 'danger')
+
+        elif action == 'delete_user':
+            db_user = (request.form.get('db_user') or '').strip()
+            host = (request.form.get('host') or '').strip()
+
+            v, e = validate_input(db_user, 'username')
+            if not v:
+                flash(f"Validation failed: {e}", "danger")
+                return redirect(url_for('databases.databases'))
+            if not host or not _MYSQL_HOST_RE.match(host):
+                flash("Invalid host specification.", "danger")
+                return redirect(url_for('databases.databases'))
+
+            success, message = delete_mysql_user(db_user, host, role=role, username=username)
             flash(message, 'success' if success else 'danger')
 
         return redirect(url_for('databases.databases'))
 
-    db_details = get_database_details(session.get('role'), session.get('username'))
-    return render_template('databases.html', db_details=db_details)
+    db_details = get_database_details(role, username)
+    existing_users = get_all_mysql_users(role, username)
+    all_users = get_all_users_details(role, username)
+    all_dbs = [db['name'] for db in db_details]
+    home_sql_files = list_importable_home_files(username) if (role == 'user' and username) else []
+    return render_template(
+        'databases.html',
+        db_details=db_details,
+        existing_users=existing_users,
+        all_users=all_users,
+        all_dbs=all_dbs,
+        home_sql_files=home_sql_files,
+        user_prefix=f"{username}_" if (role == 'user' and username) else "",
+    )
+
+
+@databases_bp.route('/databases/import', methods=['POST'])
+@login_required
+def databases_import():
+    role = session.get('role')
+    username = session.get('username')
+    wants_json = (
+        request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+        or request.accept_mimetypes.best == 'application/json'
+    )
+
+    def _err(msg, status=400):
+        if wants_json:
+            return jsonify({'ok': False, 'error': msg}), status
+        flash(msg, 'danger')
+        return redirect(url_for('databases.databases'))
+
+    db_name = (request.form.get('db_name') or '').strip()
+    v, e = validate_input(db_name, 'db_name')
+    if not v:
+        return _err(f"Validation failed: {e}")
+
+    import_mode = (request.form.get('import_mode') or 'upload').strip()
+    continue_on_error = request.form.get('continue_on_error') == '1'
+    disable_fk = request.form.get('disable_fk') == '1'
+
+    if import_mode == 'server_path':
+        raw_path = (request.form.get('server_path') or '').strip()
+        ok_p, source_path, p_err = resolve_import_source_path(raw_path, role=role, username=username)
+        if not ok_p:
+            return _err(p_err)
+        cleanup_source = False
+        display_name = os.path.basename(source_path)
+    else:
+        uploaded = request.files.get('sql_file')
+        if not uploaded or not uploaded.filename:
+            return _err("Please select a .sql, .sql.gz, .gz, or .zip file to upload.")
+        orig_name = os.path.basename(uploaded.filename)
+        low = orig_name.lower()
+        if low.endswith('.sql.gz'):
+            ext = '.sql.gz'
+        elif low.endswith('.sql'):
+            ext = '.sql'
+        elif low.endswith('.gz'):
+            ext = '.gz'
+        elif low.endswith('.zip'):
+            ext = '.zip'
+        else:
+            return _err("Unsupported file format. Allowed: .sql, .sql.gz, .gz, .zip.")
+
+        os.makedirs(IMPORT_STAGING_DIR, exist_ok=True)
+        staged_name = f"import_{uuid.uuid4().hex}{ext}"
+        source_path = os.path.join(IMPORT_STAGING_DIR, staged_name)
+        uploaded.save(source_path)
+        cleanup_source = True
+        display_name = orig_name
+
+    ok_job, job_id, job_msg = start_database_import_job(
+        db_name=db_name,
+        source_path=source_path,
+        display_name=display_name,
+        role=role,
+        username=username,
+        continue_on_error=continue_on_error,
+        disable_fk=disable_fk,
+        cleanup_source=cleanup_source,
+    )
+    if not ok_job:
+        return _err(job_msg, status=403 if 'Access denied' in job_msg else 400)
+
+    if wants_json:
+        return jsonify({'ok': True, 'job_id': job_id, 'message': job_msg})
+    flash(f"Database import started for '{db_name}' ({display_name}). Refresh in a moment to verify tables.", 'info')
+    return redirect(url_for('databases.databases'))
+
+
+@databases_bp.route('/databases/import-status/<job_id>')
+@login_required
+def databases_import_status(job_id):
+    role = session.get('role')
+    username = session.get('username')
+    job = get_import_job_status(job_id, role=role, username=username)
+    if not job:
+        return jsonify({'ok': False, 'error': 'Import job not found.'}), 404
+    return jsonify({'ok': True, 'job': job})
 
 @databases_bp.route('/mongodb', methods=['GET', 'POST'])
 @login_required

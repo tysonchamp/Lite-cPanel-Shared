@@ -7,11 +7,16 @@
 <div class="row mb-4">
     <div class="col-12">
         <div class="card shadow-sm border-0">
-            <div class="card-header bg-white border-bottom d-flex justify-content-between align-items-center">
+            <div class="card-header bg-white border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
                 <h5 class="mb-0">Create New Database</h5>
-                <a href="{{ url_for('databases.phpmyadmin_login') }}" target="_blank" class="btn btn-sm btn-info text-white">
-                    <i class="fas fa-external-link-alt me-2"></i>phpMyAdmin
-                </a>
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-sm btn-success" onclick="openImportModal()" {% if not all_dbs %}disabled title="Create a database first before importing"{% endif %}>
+                        <i class="fas fa-file-import me-1"></i>Import Database
+                    </button>
+                    <a href="{{ url_for('databases.phpmyadmin_login') }}" target="_blank" class="btn btn-sm btn-info text-white">
+                        <i class="fas fa-external-link-alt me-1"></i>phpMyAdmin
+                    </a>
+                </div>
             </div>
             <div class="card-body">
                 <form method="POST" action="{{ url_for('databases.databases') }}" class="row g-3">
@@ -19,11 +24,25 @@
                     <input type="hidden" name="action" value="create">
                     <div class="col-md-4">
                         <label class="form-label fw-semibold">Database Name</label>
+                        {% if user_prefix %}
+                        <div class="input-group">
+                            <span class="input-group-text font-monospace small">{{ user_prefix }}</span>
+                            <input type="text" class="form-control" name="db_name" required placeholder="myapp_db">
+                        </div>
+                        {% else %}
                         <input type="text" class="form-control" name="db_name" required placeholder="myapp_db">
+                        {% endif %}
                     </div>
                     <div class="col-md-4">
                         <label class="form-label fw-semibold">Database User</label>
+                        {% if user_prefix %}
+                        <div class="input-group">
+                            <span class="input-group-text font-monospace small">{{ user_prefix }}</span>
+                            <input type="text" class="form-control" name="db_user" required placeholder="myapp_user">
+                        </div>
+                        {% else %}
                         <input type="text" class="form-control" name="db_user" required placeholder="myapp_user">
+                        {% endif %}
                     </div>
                     <div class="col-md-4">
                         <label class="form-label fw-semibold">User Password</label>
@@ -55,8 +74,16 @@
 <div class="row">
     <div class="col-12">
         <div class="card shadow-sm border-0">
-            <div class="card-header bg-white border-bottom">
+            <div class="card-header bg-white border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
                 <h5 class="mb-0">Existing Databases</h5>
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-success" onclick="openImportModal()" {% if not all_dbs %}disabled{% endif %}>
+                        <i class="fas fa-upload me-1"></i>Import SQL / .gz / .zip
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-primary" onclick="openAttachUserModal()" {% if not all_dbs %}disabled{% endif %}>
+                        <i class="fas fa-user-plus me-1"></i>Attach User to Database
+                    </button>
+                </div>
             </div>
             <div class="card-body p-0">
                 <div class="table-responsive">
@@ -64,7 +91,7 @@
                         <thead class="bg-light">
                             <tr>
                                 <th>Database</th>
-                                <th>Users</th>
+                                <th>Users &amp; Permissions</th>
                                 <th class="text-end">Actions</th>
                             </tr>
                         </thead>
@@ -72,55 +99,92 @@
                             {% for db in db_details %}
                             <tr>
                                 <!-- DB Name -->
-                                <td class="fw-bold">
+                                <td class="fw-bold align-top pt-3">
                                     <i class="fas fa-database text-primary me-2"></i>{{ db.name }}
                                 </td>
 
-                                <!-- Users + host badges -->
+                                <!-- Users + host badges + permissions -->
                                 <td>
                                     {% if db.users %}
                                         {% for u in db.users %}
-                                        <div class="d-flex align-items-center gap-2 mb-1">
-                                            <span class="font-monospace fw-semibold">{{ u.User }}</span>
+                                        <div class="d-flex align-items-center flex-wrap gap-2 mb-2 p-1 px-2 rounded bg-light border">
+                                            <span class="font-monospace fw-semibold"><i class="fas fa-user text-muted me-1"></i>{{ u.User }}</span>
                                             {% if u.Host == 'localhost' %}
                                             <span class="badge bg-secondary" title="Local access only">
                                                 <i class="fas fa-house me-1"></i>localhost
                                             </span>
                                             {% elif u.Host == '%' %}
-                                            <span class="badge bg-warning text-dark" title="Remote access allowed">
+                                            <span class="badge bg-warning text-dark" title="Remote access allowed from any host">
                                                 <i class="fas fa-globe me-1"></i>Remote (%)
                                             </span>
                                             {% else %}
-                                            <span class="badge bg-info text-dark">{{ u.Host }}</span>
+                                            <span class="badge bg-info text-dark" title="Specific host: {{ u.Host }}"><i class="fas fa-network-wired me-1"></i>{{ u.Host }}</span>
                                             {% endif %}
 
-                                            <!-- Change Password trigger -->
-                                            <button class="btn btn-link btn-sm p-0 text-muted" title="Change Password"
-                                                onclick="openChangePassword('{{ u.User }}', '{{ u.Host }}')">
-                                                <i class="fas fa-key"></i>
-                                            </button>
+                                            <!-- Permission Badge -->
+                                            {% if u.permission == 'readonly' %}
+                                            <span class="badge bg-success" title="Read Only: SELECT &amp; SHOW VIEW">
+                                                <i class="fas fa-eye me-1"></i>Read Only
+                                            </span>
+                                            {% else %}
+                                            <span class="badge bg-primary" title="All Privileges: Read, Write &amp; Modify All">
+                                                <i class="fas fa-shield-alt me-1"></i>All Privileges
+                                            </span>
+                                            {% endif %}
 
-                                            <!-- Toggle Host trigger -->
-                                            <button type="button" class="btn btn-link btn-sm p-0"
+                                            <div class="ms-auto d-flex align-items-center gap-1">
+                                                <button type="button" class="btn btn-link btn-sm p-1 text-muted" title="Change Password"
+                                                    data-user="{{ u.User }}" data-host="{{ u.Host }}"
+                                                    onclick="openChangePassword(this.dataset.user, this.dataset.host)">
+                                                    <i class="fas fa-key"></i>
+                                                </button>
+
+                                                <button type="button" class="btn btn-link btn-sm p-1"
                                                     title="Manage Host Access"
-                                                    {% if u.Host == 'localhost' %}
-                                                    style="color: #6c757d;"
-                                                    {% else %}
-                                                    style="color: #f0ad4e;"
-                                                    {% endif %}
-                                                    onclick="openHostModal('{{ db.name }}', '{{ u.User }}', '{{ u.Host }}')">                                                    <i class="fas fa-network-wired"></i>
-                                            </button>
+                                                    style="color: {{ '#6c757d' if u.Host == 'localhost' else '#f0ad4e' }};"
+                                                    data-db="{{ db.name }}" data-user="{{ u.User }}" data-host="{{ u.Host }}"
+                                                    onclick="openHostModal(this.dataset.db, this.dataset.user, this.dataset.host)">
+                                                    <i class="fas fa-network-wired"></i>
+                                                </button>
+
+                                                <button type="button" class="btn btn-link btn-sm p-1 text-info"
+                                                    title="Modify Permissions (Read Only vs All Privileges)"
+                                                    data-db="{{ db.name }}" data-user="{{ u.User }}" data-host="{{ u.Host }}" data-perm="{{ u.permission }}"
+                                                    onclick="openPermissionModal(this.dataset.db, this.dataset.user, this.dataset.host, this.dataset.perm)">
+                                                    <i class="fas fa-user-shield"></i>
+                                                </button>
+
+                                                <button type="button" class="btn btn-link btn-sm p-1 text-danger"
+                                                    title="Detach User from this Database"
+                                                    data-db="{{ db.name }}" data-user="{{ u.User }}" data-host="{{ u.Host }}"
+                                                    onclick="openDetachModal(this.dataset.db, this.dataset.user, this.dataset.host)">
+                                                    <i class="fas fa-user-minus"></i>
+                                                </button>
+                                            </div>
                                         </div>
                                         {% endfor %}
                                     {% else %}
-                                        <span class="text-muted small"><em>No users found</em></span>
+                                        <span class="text-muted small"><em>No users assigned</em></span>
                                     {% endif %}
+                                    <div class="mt-1">
+                                        <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2"
+                                                data-db="{{ db.name }}"
+                                                onclick="openAttachUserModal(this.dataset.db)">
+                                            <i class="fas fa-user-plus me-1"></i>Attach User
+                                        </button>
+                                    </div>
                                 </td>
 
-                                <!-- Drop DB -->
-                                <td class="text-end">
+                                <!-- Actions (Import & Drop) -->
+                                <td class="text-end align-top pt-3 text-nowrap">
+                                    <button type="button" class="btn btn-sm btn-outline-success me-1"
+                                            data-db="{{ db.name }}"
+                                            onclick="openImportModal(this.dataset.db)" title="Import SQL / .gz / .zip into {{ db.name }}">
+                                        <i class="fas fa-file-import me-1"></i>Import
+                                    </button>
                                     <form method="POST" action="{{ url_for('databases.databases') }}" class="d-inline"
-                                          onsubmit="return confirm('Drop {{ db.name }}? This is permanent.');">
+                                          data-db="{{ db.name }}"
+                                          onsubmit="return confirm('Drop ' + this.dataset.db + '? This is permanent.');">
                                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                         <input type="hidden" name="action" value="delete">
                                         <input type="hidden" name="db_name" value="{{ db.name }}">
@@ -145,6 +209,98 @@
     </div>
 </div>
 
+<!-- Database Users List -->
+<div class="row mt-4">
+    <div class="col-12">
+        <div class="card shadow-sm border-0">
+            <div class="card-header bg-white border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <h5 class="mb-0"><i class="fas fa-users-cog text-primary me-2"></i>Database Users</h5>
+                <span class="text-muted small">Active MySQL user accounts &amp; database privileges</span>
+            </div>
+            <div class="card-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-hover mb-0 align-middle">
+                        <thead class="bg-light">
+                            <tr>
+                                <th>User</th>
+                                <th>Host Access</th>
+                                <th>Assigned Databases</th>
+                                <th class="text-end">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for u in all_users %}
+                            <tr>
+                                <td class="fw-semibold">
+                                    <i class="fas fa-user text-muted me-2"></i><span class="font-monospace">{{ u.User }}</span>
+                                </td>
+                                <td>
+                                    {% if u.Host == 'localhost' %}
+                                    <span class="badge bg-secondary"><i class="fas fa-house me-1"></i>localhost</span>
+                                    {% elif u.Host == '%' %}
+                                    <span class="badge bg-warning text-dark"><i class="fas fa-globe me-1"></i>Remote (%)</span>
+                                    {% else %}
+                                    <span class="badge bg-info text-dark"><i class="fas fa-network-wired me-1"></i>{{ u.Host }}</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if u.databases %}
+                                        <div class="d-flex flex-wrap gap-1">
+                                        {% for d in u.databases %}
+                                            <span class="badge bg-light text-dark border">
+                                                <i class="fas fa-database text-primary me-1"></i>{{ d.db_name }}
+                                                {% if d.permission == 'readonly' %}
+                                                <span class="badge bg-success ms-1">Read Only</span>
+                                                {% else %}
+                                                <span class="badge bg-primary ms-1">All</span>
+                                                {% endif %}
+                                            </span>
+                                        {% endfor %}
+                                        </div>
+                                    {% else %}
+                                        <span class="badge bg-secondary bg-opacity-10 text-secondary border">
+                                            <i class="fas fa-unlink me-1"></i>Unassigned / Detached
+                                        </span>
+                                    {% endif %}
+                                </td>
+                                <td class="text-end">
+                                    <div class="btn-group btn-group-sm">
+                                        <button type="button" class="btn btn-outline-secondary btn-sm" title="Change Password"
+                                                data-user="{{ u.User }}" data-host="{{ u.Host }}"
+                                                onclick="openChangePassword(this.dataset.user, this.dataset.host)">
+                                            <i class="fas fa-key"></i>
+                                        </button>
+                                        <button type="button" class="btn btn-outline-secondary btn-sm" title="Manage Host Access"
+                                                data-user="{{ u.User }}" data-host="{{ u.Host }}"
+                                                onclick="openHostModal('', this.dataset.user, this.dataset.host)">
+                                            <i class="fas fa-network-wired"></i>
+                                        </button>
+                                        <button type="button" class="btn btn-outline-primary btn-sm" title="Attach to Database"
+                                                data-user="{{ u.User }}" data-host="{{ u.Host }}"
+                                                onclick="openAttachUserModal('', this.dataset.user, this.dataset.host)" {% if not all_dbs %}disabled{% endif %}>
+                                            <i class="fas fa-link me-1"></i>Attach
+                                        </button>
+                                        <button type="button" class="btn btn-outline-danger btn-sm" title="Delete User Permanently from MySQL"
+                                                data-user="{{ u.User }}" data-host="{{ u.Host }}"
+                                                onclick="openDeleteUserModal(this.dataset.user, this.dataset.host)">
+                                            <i class="fas fa-trash-alt"></i>
+                                        </button>
+                                    </div>
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="4" class="text-center py-3 text-muted">No database users found.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- Change Password Modal -->
 <div class="modal fade" id="changePasswordModal" tabindex="-1" aria-labelledby="cpwLabel" aria-hidden="true">
     <div class="modal-dialog">
@@ -153,7 +309,7 @@
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="action" value="change_password">
                 <input type="hidden" name="db_user" id="cpw_user">
-                <input type="hidden" name="host"    id="cpw_host">
+                <input type="hidden" name="host" id="cpw_host">
 
                 <div class="modal-header">
                     <h5 class="modal-title" id="cpwLabel"><i class="fas fa-key me-2"></i>Change Password</h5>
@@ -254,10 +410,385 @@
     </div>
 </div>
 
+<!-- Attach User to Database Modal -->
+<div class="modal fade" id="attachUserModal" tabindex="-1" aria-labelledby="attachUserModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content">
+            <form method="POST" action="{{ url_for('databases.databases') }}" onsubmit="return validateAttachUserForm()">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="action" value="attach_user">
+                <input type="hidden" name="host" id="attach_final_host" value="localhost">
+
+                <div class="modal-header">
+                    <h5 class="modal-title" id="attachUserModalLabel">
+                        <i class="fas fa-user-plus me-2 text-primary"></i>Attach User to Database
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row g-3">
+                        <div class="col-md-6 d-flex flex-column gap-3">
+                            <div>
+                                <label class="form-label fw-semibold">Target Database</label>
+                                <select class="form-select" name="db_name" id="attach_db_name" required>
+                                    {% for d in all_dbs %}
+                                    <option value="{{ d }}">{{ d }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+
+                            <div>
+                                <label class="form-label fw-semibold">Database User</label>
+                                <input type="text" class="form-control" name="db_user" id="attach_db_user"
+                                       list="existingUsersList" required placeholder="e.g. {% if user_prefix %}{{ user_prefix }}{% endif %}readonly">
+                                <datalist id="existingUsersList">
+                                    {% for usr in existing_users %}
+                                    <option value="{{ usr }}">
+                                    {% endfor %}
+                                </datalist>
+                                <div class="form-text">
+                                    Type a new username or select an existing MySQL user.{% if user_prefix %} (Prefix <code>{{ user_prefix }}</code> is added automatically if omitted.){% endif %}
+                                </div>
+                            </div>
+
+                            <div>
+                                <label class="form-label fw-semibold">User Password</label>
+                                <div class="input-group">
+                                    <input type="password" class="form-control" name="db_pass" id="attach_db_pass" placeholder="••••••••" autocomplete="new-password">
+                                    <button class="btn btn-outline-secondary pw-toggle-btn" type="button" onclick="togglePasswordVisibility(this)" title="Show / Hide Password">
+                                        <i class="fas fa-eye"></i>
+                                    </button>
+                                    <button class="btn btn-outline-secondary" type="button" onclick="copyPasswordField(this)" title="Copy Password">
+                                        <i class="fas fa-copy"></i>
+                                    </button>
+                                    <button class="btn btn-outline-primary" type="button" onclick="fillGeneratedPassword(this)" title="Generate Strong Password">
+                                        <i class="fas fa-random"></i>
+                                    </button>
+                                </div>
+                                <div class="form-text">Required for new users. Optional for existing users.</div>
+                            </div>
+                        </div>
+
+                        <div class="col-md-6 d-flex flex-column gap-3">
+                            <div>
+                                <label class="form-label fw-semibold">Allow Access From (Host)</label>
+                                <div class="d-flex flex-column gap-2 p-2 border rounded bg-light">
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="radio" name="attach_host_choice" id="attach_host_local"
+                                               value="localhost" checked onchange="toggleAttachIpField(false)">
+                                        <label class="form-check-label" for="attach_host_local">
+                                            <i class="fas fa-house me-1 text-secondary"></i>
+                                            <strong>Local only (localhost)</strong> — <span class="text-muted small">this server</span>
+                                        </label>
+                                    </div>
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="radio" name="attach_host_choice" id="attach_host_ip"
+                                               value="__custom__" onchange="toggleAttachIpField(true)">
+                                        <label class="form-check-label" for="attach_host_ip">
+                                            <i class="fas fa-shield-alt me-1 text-info"></i>
+                                            <strong>Specific IP address</strong>
+                                        </label>
+                                    </div>
+                                    <div id="attachIpInputWrapper" class="ps-3" style="display:none;">
+                                        <input type="text" class="form-control form-control-sm" id="attach_custom_ip"
+                                               placeholder="e.g. 203.0.113.42">
+                                    </div>
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="radio" name="attach_host_choice" id="attach_host_any"
+                                               value="%" onchange="toggleAttachIpField(false)">
+                                        <label class="form-check-label" for="attach_host_any">
+                                            <i class="fas fa-globe me-1 text-warning"></i>
+                                            <strong>Any host (%)</strong> — <span class="text-muted small">remote access</span>
+                                        </label>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div>
+                                <label class="form-label fw-semibold">Permission Level</label>
+                                <div class="d-flex flex-column gap-2">
+                                    <div class="card p-2 border border-success-subtle bg-success bg-opacity-10">
+                                        <div class="form-check">
+                                            <input class="form-check-input" type="radio" name="permission" id="perm_ro" value="readonly" checked>
+                                            <label class="form-check-label fw-semibold text-success" for="perm_ro">
+                                                <i class="fas fa-eye me-1"></i>Read Only
+                                            </label>
+                                            <div class="text-muted small mt-1">
+                                                <code>SELECT</code> &amp; <code>SHOW VIEW</code> only. Cannot insert, update, delete, or alter tables.
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="card p-2 border">
+                                        <div class="form-check">
+                                            <input class="form-check-input" type="radio" name="permission" id="perm_rw" value="readwrite">
+                                            <label class="form-check-label fw-semibold text-primary" for="perm_rw">
+                                                <i class="fas fa-edit me-1"></i>Read &amp; Write / Modify All
+                                            </label>
+                                            <div class="text-muted small mt-1">
+                                                <code>ALL PRIVILEGES</code>. Full access to read, write, alter, and delete.
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="fas fa-check me-1"></i>Attach User
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Modify Permissions Modal -->
+<div class="modal fade" id="permissionModal" tabindex="-1" aria-labelledby="permissionModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <form method="POST" action="{{ url_for('databases.databases') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="action" value="set_permissions">
+                <input type="hidden" name="db_name" id="modperm_db_name">
+                <input type="hidden" name="db_user" id="modperm_db_user">
+                <input type="hidden" name="host" id="modperm_host">
+
+                <div class="modal-header">
+                    <h5 class="modal-title" id="permissionModalLabel">
+                        <i class="fas fa-user-shield me-2 text-info"></i>Modify User Permissions
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="text-muted mb-3">
+                        Configuring permissions for user <strong id="modperm_user_display"></strong>@<code id="modperm_host_display"></code>
+                        on database <strong id="modperm_db_display"></strong>:
+                    </p>
+
+                    <div class="d-flex flex-column gap-2">
+                        <div class="card p-2 border border-success-subtle bg-success bg-opacity-10">
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="permission" id="mod_perm_ro" value="readonly">
+                                <label class="form-check-label fw-semibold text-success" for="mod_perm_ro">
+                                    <i class="fas fa-eye me-1"></i>Read Only
+                                </label>
+                                <div class="text-muted small mt-1">
+                                    Grants <code>SELECT</code> and <code>SHOW VIEW</code> privileges only.
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="card p-2 border">
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="permission" id="mod_perm_rw" value="readwrite">
+                                <label class="form-check-label fw-semibold text-primary" for="mod_perm_rw">
+                                    <i class="fas fa-edit me-1"></i>Read &amp; Write / Modify All
+                                </label>
+                                <div class="text-muted small mt-1">
+                                    Grants <code>ALL PRIVILEGES</code> on this database.
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Save Permissions</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Detach User Modal -->
+<div class="modal fade" id="detachUserModal" tabindex="-1" aria-labelledby="detachUserModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <form method="POST" action="{{ url_for('databases.databases') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="action" value="detach_user">
+                <input type="hidden" name="db_name" id="detach_db_name">
+                <input type="hidden" name="db_user" id="detach_db_user">
+                <input type="hidden" name="host" id="detach_host">
+
+                <div class="modal-header">
+                    <h5 class="modal-title text-danger" id="detachUserModalLabel">
+                        <i class="fas fa-user-minus me-2"></i>Detach User from Database
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <p>
+                        Remove user <strong id="detach_user_display"></strong>@<code id="detach_host_display"></code>
+                        from database <strong id="detach_db_display"></strong>?
+                    </p>
+                    <div class="alert alert-info py-2 mb-2 small">
+                        <i class="fas fa-info-circle me-1"></i>
+                        The user will lose all privileges on <strong><span id="detach_db_info"></span></strong>.
+                    </div>
+                    <div class="form-check mt-3 pt-2 border-top">
+                        <input class="form-check-input" type="checkbox" name="delete_user" id="detach_delete_user" value="1">
+                        <label class="form-check-label text-danger fw-semibold" for="detach_delete_user">
+                            <i class="fas fa-trash-alt me-1"></i>Also permanently delete user account from MySQL
+                        </label>
+                        <div class="form-text text-muted small">
+                            If unchecked, the user remains available in <strong>Database Users</strong> below.
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-danger">Confirm</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Delete User Modal -->
+<div class="modal fade" id="deleteUserModal" tabindex="-1" aria-labelledby="deleteUserModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <form method="POST" action="{{ url_for('databases.databases') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="action" value="delete_user">
+                <input type="hidden" name="db_user" id="deluser_name">
+                <input type="hidden" name="host" id="deluser_host">
+
+                <div class="modal-header">
+                    <h5 class="modal-title text-danger" id="deleteUserModalLabel">
+                        <i class="fas fa-trash-alt me-2"></i>Delete MySQL User
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <p>
+                        Permanently delete user <strong id="deluser_name_display"></strong>@<code id="deluser_host_display"></code> from MySQL?
+                    </p>
+                    <div class="alert alert-danger py-2 mb-0 small">
+                        <i class="fas fa-exclamation-triangle me-1"></i>
+                        This drops the user account and removes all of its database privileges.
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-danger">Delete User</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Import Large Database Modal -->
+<div class="modal fade" id="importDbModal" tabindex="-1" aria-labelledby="importDbModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content">
+            <form id="importDbForm" method="POST" action="{{ url_for('databases.databases_import') }}" enctype="multipart/form-data">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="importDbModalLabel">
+                        <i class="fas fa-file-import me-2 text-success"></i>Import Database (Large SQL / Gzip / Zip)
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" id="importCloseBtn"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Target Database</label>
+                        <select class="form-select" name="db_name" id="import_db_name" required>
+                            {% for d in all_dbs %}
+                            <option value="{{ d }}">{{ d }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Import Source</label>
+                        <div class="btn-group w-100" role="group">
+                            <input type="radio" class="btn-check" name="import_mode" id="impModeUpload" value="upload" checked onchange="toggleImportMode()">
+                            <label class="btn btn-outline-primary" for="impModeUpload">
+                                <i class="fas fa-cloud-upload-alt me-1"></i>Upload File (up to 1 GB)
+                            </label>
+                            <input type="radio" class="btn-check" name="import_mode" id="impModePath" value="server_path" onchange="toggleImportMode()">
+                            <label class="btn btn-outline-primary" for="impModePath">
+                                <i class="fas fa-hdd me-1"></i>From Server / Home File (Multi-GB)
+                            </label>
+                        </div>
+                    </div>
+
+                    <div id="importUploadSection" class="mb-3">
+                        <label class="form-label fw-semibold small text-muted">Select Dump File (<code>.sql</code>, <code>.sql.gz</code>, <code>.gz</code>, <code>.zip</code>)</label>
+                        <input type="file" class="form-control" name="sql_file" id="importSqlFile" accept=".sql,.gz,.zip">
+                        <div class="form-text">Streamed directly to the native <code>mysql</code> client in background (bypasses PHP/phpMyAdmin timeouts).</div>
+                    </div>
+
+                    <div id="importPathSection" class="mb-3 d-none">
+                        {% if home_sql_files %}
+                        <label class="form-label fw-semibold small text-muted">Detected Dump Files in Home Directory</label>
+                        <select class="form-select mb-2" id="detectedHomeSqlSelect" onchange="if (this.value) document.getElementById('importServerPath').value = this.value;">
+                            <option value="">-- Choose a file or enter path below --</option>
+                            {% for f in home_sql_files %}
+                            <option value="{{ f.path }}">{{ f.rel_path }} ({{ (f.size_bytes / (1024 * 1024))|round(2) }} MB)</option>
+                            {% endfor %}
+                        </select>
+                        {% endif %}
+                        <label class="form-label fw-semibold small text-muted">File Path on Server</label>
+                        <input type="text" class="form-control font-monospace" name="server_path" id="importServerPath"
+                               placeholder="{% if session.get('role') != 'admin' %}/home/{{ session.get('username') }}/backup.sql.gz{% else %}/root/backup.sql.gz or /home/user/dump.sql{% endif %}">
+                        <div class="form-text">
+                            Best for multi-GB dumps or behind Cloudflare/proxy upload limits: upload via SFTP/FTP first, then import directly without re-uploading.
+                        </div>
+                    </div>
+
+                    <div class="row g-2 mb-3">
+                        <div class="col-md-6">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" name="disable_fk" value="1" id="importDisableFk" checked>
+                                <label class="form-check-label small" for="importDisableFk">
+                                    Disable foreign key checks during import
+                                </label>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" name="continue_on_error" value="1" id="importForce">
+                                <label class="form-check-label small" for="importForce">
+                                    Continue on SQL errors (<code>--force</code>)
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Upload & Import Progress Area -->
+                    <div id="importProgressBox" class="d-none border rounded-3 p-3 bg-light">
+                        <div class="d-flex justify-content-between align-items-center small mb-2">
+                            <strong id="importStatusTitle">Starting import...</strong>
+                            <span id="importProgressPct" class="font-monospace">0%</span>
+                        </div>
+                        <div class="progress mb-2" style="height: 8px;">
+                            <div id="importProgressBar" class="progress-bar progress-bar-striped progress-bar-animated bg-success" style="width: 0%;"></div>
+                        </div>
+                        <div id="importStatusMessage" class="small text-muted"></div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" id="importCancelBtn">Cancel</button>
+                    <button type="submit" class="btn btn-success" id="importSubmitBtn">
+                        <i class="fas fa-play me-1"></i>Start Import
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
 <script>
 function openChangePassword(user, host) {
-    document.getElementById('cpw_user').value          = user;
-    document.getElementById('cpw_host').value          = host;
+    document.getElementById('cpw_user').value = user;
+    document.getElementById('cpw_host').value = host;
     document.getElementById('cpw_user_display').textContent = user;
     document.getElementById('cpw_host_display').textContent = host;
     const pwInput = document.getElementById('cpw_new_password');
@@ -269,13 +800,12 @@ function openChangePassword(user, host) {
 }
 
 function openHostModal(dbName, user, currentHost) {
-    document.getElementById('host_db_name').value          = dbName;
-    document.getElementById('host_db_user').value          = user;
-    document.getElementById('host_old_host').value         = currentHost;
-    document.getElementById('host_user_display').textContent    = user;
+    document.getElementById('host_db_name').value = dbName;
+    document.getElementById('host_db_user').value = user;
+    document.getElementById('host_old_host').value = currentHost;
+    document.getElementById('host_user_display').textContent = user;
     document.getElementById('host_current_display').textContent = currentHost;
 
-    // Pre-select the radio matching current host
     document.getElementById('ipInputWrapper').style.display = 'none';
     document.getElementById('custom_ip').value = '';
     if (currentHost === 'localhost') {
@@ -283,7 +813,6 @@ function openHostModal(dbName, user, currentHost) {
     } else if (currentHost === '%') {
         document.getElementById('host_any').checked = true;
     } else {
-        // It's a specific IP — pre-fill it
         document.getElementById('host_ip').checked = true;
         document.getElementById('custom_ip').value = currentHost;
         document.getElementById('ipInputWrapper').style.display = 'block';
@@ -304,10 +833,218 @@ function applyHostSelection() {
     if (selected.value === '__custom__') {
         const ip = document.getElementById('custom_ip').value.trim();
         if (!ip) { alert('Please enter a specific IP address.'); return false; }
-        // Swap the radio value to the actual IP before submitting
         selected.value = ip;
     }
     return true;
 }
+
+function openAttachUserModal(dbName, userName, userHost) {
+    if (dbName) {
+        document.getElementById('attach_db_name').value = dbName;
+    }
+    document.getElementById('attach_db_user').value = userName || '';
+    const pw = document.getElementById('attach_db_pass');
+    if (pw) {
+        pw.value = '';
+        setPasswordInputVisibility(pw, false);
+    }
+
+    if (userHost === '%') {
+        document.getElementById('attach_host_any').checked = true;
+        toggleAttachIpField(false);
+    } else if (userHost && userHost !== 'localhost') {
+        document.getElementById('attach_host_ip').checked = true;
+        document.getElementById('attach_custom_ip').value = userHost;
+        toggleAttachIpField(true);
+    } else {
+        document.getElementById('attach_host_local').checked = true;
+        toggleAttachIpField(false);
+    }
+
+    document.getElementById('perm_ro').checked = true;
+    new bootstrap.Modal(document.getElementById('attachUserModal')).show();
+}
+
+function toggleAttachIpField(show) {
+    document.getElementById('attachIpInputWrapper').style.display = show ? 'block' : 'none';
+    if (!show) document.getElementById('attach_custom_ip').value = '';
+}
+
+function validateAttachUserForm() {
+    const selectedHost = document.querySelector('input[name="attach_host_choice"]:checked');
+    if (!selectedHost) { alert('Please select a host option.'); return false; }
+
+    let finalHost = selectedHost.value;
+    if (finalHost === '__custom__') {
+        const ip = document.getElementById('attach_custom_ip').value.trim();
+        if (!ip) { alert('Please enter a specific IP address.'); return false; }
+        finalHost = ip;
+    }
+    document.getElementById('attach_final_host').value = finalHost;
+    return true;
+}
+
+function openPermissionModal(dbName, user, host, currentPerm) {
+    document.getElementById('modperm_db_name').value = dbName;
+    document.getElementById('modperm_db_user').value = user;
+    document.getElementById('modperm_host').value = host;
+    document.getElementById('modperm_user_display').textContent = user;
+    document.getElementById('modperm_host_display').textContent = host;
+    document.getElementById('modperm_db_display').textContent = dbName;
+
+    if (currentPerm === 'readonly') {
+        document.getElementById('mod_perm_ro').checked = true;
+    } else {
+        document.getElementById('mod_perm_rw').checked = true;
+    }
+    new bootstrap.Modal(document.getElementById('permissionModal')).show();
+}
+
+function openDetachModal(dbName, user, host) {
+    document.getElementById('detach_db_name').value = dbName;
+    document.getElementById('detach_db_user').value = user;
+    document.getElementById('detach_host').value = host;
+    document.getElementById('detach_user_display').textContent = user;
+    document.getElementById('detach_host_display').textContent = host;
+    document.getElementById('detach_db_display').textContent = dbName;
+    document.getElementById('detach_db_info').textContent = dbName;
+    document.getElementById('detach_delete_user').checked = false;
+    new bootstrap.Modal(document.getElementById('detachUserModal')).show();
+}
+
+function openDeleteUserModal(user, host) {
+    document.getElementById('deluser_name').value = user;
+    document.getElementById('deluser_host').value = host;
+    document.getElementById('deluser_name_display').textContent = user;
+    document.getElementById('deluser_host_display').textContent = host;
+    new bootstrap.Modal(document.getElementById('deleteUserModal')).show();
+}
+
+function openImportModal(dbName) {
+    if (dbName) {
+        document.getElementById('import_db_name').value = dbName;
+    }
+    const box = document.getElementById('importProgressBox');
+    box.classList.add('d-none');
+    document.getElementById('importProgressBar').style.width = '0%';
+    document.getElementById('importProgressBar').className = 'progress-bar progress-bar-striped progress-bar-animated bg-success';
+    document.getElementById('importSubmitBtn').disabled = false;
+    document.getElementById('importCancelBtn').disabled = false;
+    new bootstrap.Modal(document.getElementById('importDbModal')).show();
+}
+
+function toggleImportMode() {
+    const isPath = document.getElementById('impModePath').checked;
+    document.getElementById('importUploadSection').classList.toggle('d-none', isPath);
+    document.getElementById('importPathSection').classList.toggle('d-none', !isPath);
+}
+
+(function () {
+    const form = document.getElementById('importDbForm');
+    if (!form) return;
+
+    form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        const isPath = document.getElementById('impModePath').checked;
+        if (!isPath && (!document.getElementById('importSqlFile').files || !document.getElementById('importSqlFile').files.length)) {
+            alert('Please select a .sql, .sql.gz, .gz, or .zip file to upload.');
+            return;
+        }
+        if (isPath && !document.getElementById('importServerPath').value.trim()) {
+            alert('Please enter or choose a server file path.');
+            return;
+        }
+
+        const submitBtn = document.getElementById('importSubmitBtn');
+        const cancelBtn = document.getElementById('importCancelBtn');
+        const box = document.getElementById('importProgressBox');
+        const titleEl = document.getElementById('importStatusTitle');
+        const pctEl = document.getElementById('importProgressPct');
+        const barEl = document.getElementById('importProgressBar');
+        const msgEl = document.getElementById('importStatusMessage');
+
+        submitBtn.disabled = true;
+        cancelBtn.disabled = true;
+        box.classList.remove('d-none');
+        barEl.className = 'progress-bar progress-bar-striped progress-bar-animated bg-primary';
+        barEl.style.width = isPath ? '100%' : '5%';
+        pctEl.textContent = isPath ? 'Running' : '0%';
+        titleEl.textContent = isPath ? 'Starting streamed import...' : 'Uploading dump file...';
+        msgEl.textContent = '';
+
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', form.action, true);
+        xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+
+        xhr.upload.onprogress = function (evt) {
+            if (!isPath && evt.lengthComputable) {
+                const pct = Math.min(99, Math.round((evt.loaded / evt.total) * 100));
+                barEl.style.width = pct + '%';
+                pctEl.textContent = pct + '%';
+                titleEl.textContent = 'Uploading dump file... (' + (evt.loaded / 1048576).toFixed(1) + ' MB / ' + (evt.total / 1048576).toFixed(1) + ' MB)';
+            }
+        };
+
+        xhr.onload = function () {
+            let data = {};
+            try { data = JSON.parse(xhr.responseText || '{}'); } catch (_) {}
+            if (xhr.status >= 400 || !data.ok) {
+                barEl.className = 'progress-bar bg-danger';
+                barEl.style.width = '100%';
+                pctEl.textContent = 'Failed';
+                titleEl.textContent = 'Import failed';
+                msgEl.textContent = data.error || 'Upload or validation error.';
+                submitBtn.disabled = false;
+                cancelBtn.disabled = false;
+                return;
+            }
+            pollImportJob(data.job_id);
+        };
+
+        xhr.onerror = function () {
+            barEl.className = 'progress-bar bg-danger';
+            barEl.style.width = '100%';
+            pctEl.textContent = 'Error';
+            titleEl.textContent = 'Network error during upload';
+            msgEl.textContent = 'Connection dropped. For very large files or proxies with upload limits, upload via SFTP and use "From Server / Home File".';
+            submitBtn.disabled = false;
+            cancelBtn.disabled = false;
+        };
+
+        xhr.send(new FormData(form));
+
+        function pollImportJob(jobId) {
+            barEl.className = 'progress-bar progress-bar-striped progress-bar-animated bg-success';
+            barEl.style.width = '100%';
+            titleEl.textContent = 'Importing into MySQL/MariaDB...';
+
+            const timer = setInterval(async function () {
+                try {
+                    const res = await fetch('/databases/import-status/' + encodeURIComponent(jobId));
+                    const payload = await res.json();
+                    if (!payload.ok || !payload.job) return;
+                    const job = payload.job;
+                    pctEl.textContent = (job.elapsed_sec || 0) + 's';
+                    msgEl.textContent = job.message || '';
+
+                    if (job.status === 'completed') {
+                        clearInterval(timer);
+                        barEl.className = 'progress-bar bg-success';
+                        titleEl.textContent = 'Import completed in ' + job.elapsed_sec + 's';
+                        setTimeout(function () { window.location.reload(); }, 1200);
+                    } else if (job.status === 'failed') {
+                        clearInterval(timer);
+                        barEl.className = 'progress-bar bg-danger';
+                        titleEl.textContent = 'Import failed';
+                        submitBtn.disabled = false;
+                        cancelBtn.disabled = false;
+                    }
+                } catch (_) {
+                    // Retry silently on transient network hiccup
+                }
+            }, 1500);
+        }
+    });
+})();
 </script>
 {% endblock %}

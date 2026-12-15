@@ -1,5 +1,28 @@
 # Updates:
 
+## 16.12.2026 (Git CI/CD Pipeline, Backup & Restore Upgrade, MySQL User Management & Large DB Import)
+
+1. **Git CI/CD & Auto-Deploy Pipeline (`cicd_mgr.py`, `routes_cicd.py`, `cicd.html`, `cpanel.py`)**:
+   - Added full Git Continuous Integration / Continuous Deployment (**Git CI/CD**) across **Domains**, **Next.js Apps**, and (admin-only) **Docker Apps**, with Quick Pull triggers from domain/app tables and navigation in `base.html` + `dashboard.html`:
+     - Supports **Public HTTPS**, **SSH Deploy Keys** (per-repo `ed25519` keypairs in `/var/lib/lite-cpanel/cicd/keys`), and **HTTPS Access Tokens**.
+     - **Multi-Tenant & User Isolation Safe**: Shared user repos enforce strict `/home/<user>/public_html` containment (`is_path_allowed_for_user`), scope private SSH keys (`0o600 <user>:<user>` inside `0o711` traversal dir), drop privileges to `<owner>` UID/GID when executing `git`, `composer`, `run_npm_command`, and custom post-deploy hooks, restrict Docker Compose deploys to `admin`, and reload isolated `lite-nextjs-*.service` / `lite-php-fpm-*.service` units (with PM2 / global PHP-FPM fallback).
+     - **Webhook Auto-Deploy (`POST /api/webhook/<token>`)**: CSRF-exempt endpoint validating GitHub HMAC (`X-Hub-Signature-256` / `X-Hub-Signature`), GitLab (`X-Gitlab-Token`), and branch refs (`refs/heads/<branch>`), with live auto-polling deployment logs (`/cicd/logs/<repo_id>`).
+
+2. **Backup Module Upgrade (`backup_mgr.py`, `run_backup.py`, `routes_system.py`, `backups.html`)**:
+   - **Persistent External Configuration (`ensure_backup_config_migrated`)**: Migrates and stores `backup_config.json` outside the Git repo (`/var/lib/lite-cpanel/backup_config.json` when root, `0o700` dir / `0o600` file) so panel Git updates never reset backup settings.
+   - **Predefined Safe Schedule Presets (`BACKUP_SCHEDULE_PRESETS`, `ALLOWED_BACKUP_CRONS`)**: Replaced free-form cron input with validated schedule presets (from `Disabled` through `Hourly`, `Daily`, `Weekly`, `Monthly`) and legacy schedule warning banner + live JS cron expression preview.
+   - **S3 Folder Prefix & Automated S3 Cleanup (`s3_path`, `s3_retention_days`, `normalize_s3_prefix`, `cleanup_s3_backups`)**: Added configurable bucket subfolder prefix (`s3_path`), trimmed `s3_endpoint`/`s3_bucket`/`s3_region`, and automated S3/Spaces expiration cleanup matching Lite-cPanel timestamped `.sql`/`.tar.gz` objects.
+   - **Shared User Web Root Backups & Admin Enforcement**: Updated `run_backup.py` to also archive shared user web roots (`/home/<user>/public_html` -> `accounts/<user>/<user>-<timestamp>.tar.gz`) alongside `/var/www`, and enforced `@admin_required` on `/backups`.
+   - **Backup Restore Engine & UI (`backup_mgr.py`, `routes_system.py`, `backups.html`)**: Added background-executed restore support (`/backups/restore`, `/backups/restore-status/<job_id>`, `/backups/download`, `/backups/s3-list`, `/backups/log`) for MySQL databases (`.sql` / `.sql.gz`, with optional auto-create DB), shared user accounts (`/home/<user>/public_html` with user UID/GID ownership preservation), and domain folders (`/var/www/<domain>`), across **Local Backups**, **Remote S3 / Spaces Backups**, and **Upload & Restore** archives, with Tar-Slip/symlink validation, optional pre-restore safety snapshots in `/backup/pre-restore/`, merge vs. clean-replace extraction, and live log viewing.
+
+3. **MySQL User Management & Large Database Import (`database_mgr.py`, `routes_databases.py`, `databases.html`)**:
+   - Added full MySQL user management scoped safely for shared hosting accounts:
+     - **Attach User to Database** (`attach_user`): attach new or existing users (auto-prefixed `<username>_` for shared users) with host restriction (`localhost`, specific IP, or `%`) and **Read Only** (`SELECT, SHOW VIEW`) vs **Read & Write** (`ALL PRIVILEGES`).
+     - **Modify Permissions** (`set_permissions`), **Detach User** (`detach_user`, with optional permanent user deletion), **Delete MySQL User** (`delete_user`), and a **Database Users** overview table (`get_all_users_details`, `get_all_mysql_users`), blocking modifications to `SYSTEM_USERS` and enforcing tenant database ownership (also releasing plan database quotas on deletion).
+   - Added **Large Database Import** (`/databases/import`, `/databases/import-status/<job_id>`):
+     - Supports `.sql`, `.sql.gz`, `.gz`, and Zip-Slip-validated single-SQL `.zip` archives via either browser upload (up to 1 GB with XHR upload progress) or direct **Server / Home File** selection (streaming multi-GB SFTP/FTP dumps without proxy timeout/size issues).
+     - Streams payloads directly into the native `mysql`/`mariadb` CLI in a background worker (`--defaults-extra-file`, `--max-allowed-packet=512M`, optional `FOREIGN_KEY_CHECKS=0` and `--force`) with live job status polling.
+
 ## 15.12.2026 (User Control Panel Home, Modern UI Overhaul, Main Domain Type Selection & Next.js Build Fixes)
 
    - **Isolated PHP-FPM 503 Fix (`isolation_mgr.py`, `routes_admin.py`, `admin_isolation.html`)**:

@@ -277,6 +277,13 @@
                             <div class="cp-tool-desc">One-click WordPress installation &amp; site management</div>
                         </div>
                     </a>
+                    <a href="{{ url_for('cicd.cicd_route') }}" class="cp-tool-tile" data-search="git cicd deploy github gitlab webhook build auto pull">
+                        <span class="cp-tool-icon bg-danger bg-opacity-10 text-danger"><i class="fab fa-git-alt"></i></span>
+                        <div>
+                            <div class="cp-tool-title">Git CI/CD</div>
+                            <div class="cp-tool-desc">Connect repos, auto-deploy webhooks &amp; build logs</div>
+                        </div>
+                    </a>
                     <a href="{{ url_for('php.php_manager') }}" class="cp-tool-tile" data-search="php multi php version fpm switcher">
                         <span class="cp-tool-icon bg-secondary bg-opacity-10 text-secondary"><i class="fab fa-php"></i></span>
                         <div>
@@ -459,6 +466,7 @@
     <a href="{{ url_for('domains.domains') }}" class="admin-shortcut"><i class="fas fa-globe text-info"></i> Domains</a>
     <a href="{{ url_for('dns.dns_manager') }}" class="admin-shortcut"><i class="fas fa-network-wired text-primary"></i> DNS &amp; NS</a>
     <a href="{{ url_for('nextjs.process_manager') }}" class="admin-shortcut"><i class="fas fa-tasks text-warning"></i> Process Manager</a>
+    <a href="{{ url_for('cicd.cicd_route') }}" class="admin-shortcut"><i class="fab fa-git-alt text-danger"></i> Git CI/CD</a>
     <a href="{{ url_for('system.terminal') }}" class="admin-shortcut"><i class="fas fa-terminal text-dark"></i> Terminal</a>
     <a href="{{ url_for('system.settings') }}" class="admin-shortcut"><i class="fas fa-cogs text-secondary"></i> Settings</a>
 </div>
