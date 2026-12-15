@@ -1,10 +1,10 @@
 # Updates:
 
-## 15.12.2026 (cPanel-Style User Dashboard, Modern UI Overhaul, Main Domain Type Selection & Next.js Build Fixes)
+## 15.12.2026 (User Control Panel Home, Modern UI Overhaul, Main Domain Type Selection & Next.js Build Fixes)
 
-1. **cPanel / CWP-Style User Dashboard & Modern UI/UX Overhaul (`base.html`, `dashboard.html`, `login.html`, `routes_dashboard.py`)**:
+1. **User Control Panel Home & Modern UI/UX Overhaul (`base.html`, `dashboard.html`, `login.html`, `routes_dashboard.py`)**:
    - Replaced the system process monitor on shared user logins with a categorized **Control Panel Home** (`dashboard.html`) featuring instant `/` search filtering, clickable tool tiles across **Files**, **Domains & DNS**, **Software & Applications**, **Databases**, **Metrics & Automation**, and **Account & Security**, plus a right-hand **General Information & Plan Quotas** sidebar (`user_summary` in `routes_dashboard.py`) showing primary domain/type, home disk usage, resource usage bars, and cgroups CPU/RAM/task caps.
-   - Restricted global `ps aux` process listing in `/api/sysinfo` to `admin` sessions only and added a WHM quick-actions strip to the Admin Dashboard.
+   - Restricted global `ps aux` process listing in `/api/sysinfo` to `admin` sessions only and added a **Root Panel** quick-actions strip to the Admin Dashboard.
    - Upgraded global UI/UX styling across `base.html` and `login.html` with `Plus Jakarta Sans` typography, active sidebar route highlighting, categorized sidebar navigation sections, responsive mobile sidebar drawer, sticky frosted top bar, refined cards/tables/buttons/modals, and a modernized login screen.
 
 2. **Main Domain Type Selection for Users (PHP/HTML, Next.js, Docker)**:

@@ -118,7 +118,7 @@
         font-size: 0.84rem;
     }
     .cp-info-row:last-child { border-bottom: none; }
-    .whm-shortcut {
+    .admin-shortcut {
         display: inline-flex;
         align-items: center;
         gap: 7px;
@@ -132,7 +132,7 @@
         text-decoration: none;
         transition: all 0.16s ease;
     }
-    .whm-shortcut:hover {
+    .admin-shortcut:hover {
         border-color: #2563eb;
         color: #2563eb;
         background: #f8fbff;
@@ -451,16 +451,16 @@
 </div>
 
 {% else %}
-<!-- Admin WHM System Dashboard -->
+<!-- Root Panel System Dashboard -->
 <div class="d-flex flex-wrap gap-2 mb-4">
-    <a href="{{ url_for('admin.admin_users') }}" class="whm-shortcut"><i class="fas fa-users text-primary"></i> Manage Users</a>
-    <a href="{{ url_for('admin.admin_isolation') }}" class="whm-shortcut"><i class="fas fa-user-lock text-success"></i> User Isolation</a>
-    <a href="{{ url_for('admin.admin_plans') }}" class="whm-shortcut"><i class="fas fa-list-alt text-warning"></i> Hosting Plans</a>
-    <a href="{{ url_for('domains.domains') }}" class="whm-shortcut"><i class="fas fa-globe text-info"></i> Domains</a>
-    <a href="{{ url_for('dns.dns_manager') }}" class="whm-shortcut"><i class="fas fa-network-wired text-primary"></i> DNS &amp; NS</a>
-    <a href="{{ url_for('nextjs.process_manager') }}" class="whm-shortcut"><i class="fas fa-tasks text-warning"></i> Process Manager</a>
-    <a href="{{ url_for('system.terminal') }}" class="whm-shortcut"><i class="fas fa-terminal text-dark"></i> Terminal</a>
-    <a href="{{ url_for('system.settings') }}" class="whm-shortcut"><i class="fas fa-cogs text-secondary"></i> Settings</a>
+    <a href="{{ url_for('admin.admin_users') }}" class="admin-shortcut"><i class="fas fa-users text-primary"></i> Manage Users</a>
+    <a href="{{ url_for('admin.admin_isolation') }}" class="admin-shortcut"><i class="fas fa-user-lock text-success"></i> User Isolation</a>
+    <a href="{{ url_for('admin.admin_plans') }}" class="admin-shortcut"><i class="fas fa-list-alt text-warning"></i> Hosting Plans</a>
+    <a href="{{ url_for('domains.domains') }}" class="admin-shortcut"><i class="fas fa-globe text-info"></i> Domains</a>
+    <a href="{{ url_for('dns.dns_manager') }}" class="admin-shortcut"><i class="fas fa-network-wired text-primary"></i> DNS &amp; NS</a>
+    <a href="{{ url_for('nextjs.process_manager') }}" class="admin-shortcut"><i class="fas fa-tasks text-warning"></i> Process Manager</a>
+    <a href="{{ url_for('system.terminal') }}" class="admin-shortcut"><i class="fas fa-terminal text-dark"></i> Terminal</a>
+    <a href="{{ url_for('system.settings') }}" class="admin-shortcut"><i class="fas fa-cogs text-secondary"></i> Settings</a>
 </div>
 
 <div class="row g-4">
