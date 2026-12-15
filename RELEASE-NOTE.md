@@ -1,5 +1,14 @@
 # Updates:
 
+## 15.12.2026 (File Manager Security Fixes, UI Fixes & Copy/Move Support)
+
+1. **Copy & Move Files/Folders**:
+   - Added `copy_entries`, `move_entries`, and `list_subdirs` in `filemanager_mgr.py` with overwrite control, self/subdirectory recursion prevention, and shared-user ownership preservation.
+   - Added `copy`, `move`, and `/filemanager/dirs` endpoints in `routes_filemanager.py` plus toolbar bulk **Copy**/**Move**, per-row **Copy**/**Move** actions, and an interactive destination folder browser modal in `filemanager.html`.
+2. **File Manager Path Safety & Bug Fixes**:
+   - Replaced prefix-based `startswith` checks in `_safe_path` with `os.path.commonpath` containment to prevent username prefix collisions, hardened `get_root_dir` to fail closed on invalid usernames, and prevented deleting/renaming root directories or following symlinks on delete.
+   - Added pre-extraction zip-slip/tar-slip member and symlink validation in `decompress_entry`, preserved non-admin user ownership across created/uploaded/copied/moved/extracted files, fixed non-admin breadcrumbs and **Up** button boundaries, fixed URL encoding on special-character paths, removed duplicate flash alerts, and fixed `compress` form path handling.
+
 ## 09.12.2026 (Password Generator & User Password Reset/Change)
 
 1. **Password Generator, Visibility Toggle & Clipboard Copy**:

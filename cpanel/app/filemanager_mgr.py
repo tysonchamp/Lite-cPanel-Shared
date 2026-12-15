@@ -1,55 +1,163 @@
 import os
+import pwd
 import shutil
 import mimetypes
 import subprocess
+import tarfile
+import zipfile
+
 
 def get_root_dir():
+    """Return the validated root directory for the current session user."""
     try:
         from flask import session
         if session.get('role') == 'admin':
             return '/'
-        return f"/home/{session.get('username')}"
+        username = (session.get('username') or '').strip()
+        if not username or '/' in username or '\\' in username or '\x00' in username or username in ('.', '..'):
+            return None
+        return os.path.realpath(os.path.abspath(f"/home/{username}"))
     except Exception:
-        return '/'
+        return None
+
 
 FORBIDDEN = ['/proc', '/sys', '/dev', '/run', '/boot']
 
+
+def _is_within(path, base):
+    """Return True if path equals or resides inside base."""
+    try:
+        return os.path.commonpath([path, base]) == base
+    except ValueError:
+        return False
+
+
+def _validate_entry_name(name):
+    """Validate a single filename or folder name (no slashes, control chars, or dot-links)."""
+    if not name or not isinstance(name, str):
+        return False
+    if '/' in name or '\\' in name or '\x00' in name:
+        return False
+    if name in ('.', '..'):
+        return False
+    return True
+
+
 def _safe_path(path):
-    path = os.path.realpath(os.path.abspath(path))
-    root = get_root_dir()
-    if not path.startswith(root):
+    """Resolve and validate path against the current user's allowed root and forbidden system dirs."""
+    if not path or not isinstance(path, str) or '\x00' in path:
         return None
-    for f in FORBIDDEN:
-        if path.startswith(f):
+    root = get_root_dir()
+    if not root:
+        return None
+    resolved = os.path.realpath(os.path.abspath(path))
+    if not _is_within(resolved, root):
+        return None
+    if root == '/':
+        for forbidden in FORBIDDEN:
+            if _is_within(resolved, forbidden):
+                return None
+    return resolved
+
+
+def _get_session_uid_gid():
+    """Return (uid, gid) for non-admin sessions when running as root, else None."""
+    try:
+        if os.geteuid() != 0:
             return None
-    return path
+        from flask import session
+        if session.get('role') == 'admin':
+            return None
+        username = (session.get('username') or '').strip()
+        if not username:
+            return None
+        pw = pwd.getpwnam(username)
+        return pw.pw_uid, pw.pw_gid
+    except Exception:
+        return None
+
+
+def _chown_for_session(target_path, recursive=False):
+    """Ensure newly created/uploaded/copied/extracted files belong to the logged-in shared user."""
+    ids = _get_session_uid_gid()
+    if not ids or not target_path:
+        return
+    uid, gid = ids
+    try:
+        os.lchown(target_path, uid, gid)
+    except OSError:
+        pass
+    if recursive and os.path.isdir(target_path) and not os.path.islink(target_path):
+        for dirpath, dirnames, filenames in os.walk(target_path, followlinks=False):
+            for dname in dirnames:
+                try:
+                    os.lchown(os.path.join(dirpath, dname), uid, gid)
+                except OSError:
+                    pass
+            for fname in filenames:
+                try:
+                    os.lchown(os.path.join(dirpath, fname), uid, gid)
+                except OSError:
+                    pass
+
 
 def list_dir(path):
+    """List directory entries within the allowed root."""
+    root = get_root_dir()
     safe = _safe_path(path)
-    if not safe or not os.path.isdir(safe):
+    if not root or not safe or not os.path.isdir(safe):
         return None, "Invalid or inaccessible path."
     try:
         entries = []
         for name in sorted(os.listdir(safe)):
             full = os.path.join(safe, name)
             try:
-                stat = os.stat(full)
-                is_dir = os.path.isdir(full)
+                st = os.lstat(full)
+                is_link = os.path.islink(full)
+                is_dir = os.path.isdir(full) and not is_link
                 entries.append({
                     'name': name,
                     'path': full,
                     'is_dir': is_dir,
-                    'size': stat.st_size if not is_dir else None,
-                    'mtime': stat.st_mtime,
-                    'perms': oct(stat.st_mode)[-3:],
+                    'is_link': is_link,
+                    'size': st.st_size if not is_dir else None,
+                    'mtime': st.st_mtime,
+                    'perms': oct(st.st_mode)[-3:],
                 })
             except Exception:
                 continue
-        return {'path': safe, 'entries': entries, 'parent': os.path.dirname(safe)}, None
+        parent = safe if safe == root else os.path.dirname(safe)
+        return {'path': safe, 'entries': entries, 'parent': parent, 'root_dir': root}, None
     except PermissionError:
         return None, "Permission denied."
 
+
+def list_subdirs(path):
+    """List subdirectories inside a validated directory for the Copy/Move destination browser."""
+    root = get_root_dir()
+    safe = _safe_path(path)
+    if not root or not safe or not os.path.isdir(safe):
+        return None, "Invalid or inaccessible path."
+    try:
+        dirs = []
+        for name in sorted(os.listdir(safe)):
+            full = os.path.join(safe, name)
+            if os.path.isdir(full) and not os.path.islink(full):
+                if _safe_path(full):
+                    dirs.append({'name': name, 'path': full})
+        parent = safe if safe == root else os.path.dirname(safe)
+        return {
+            'current_path': safe,
+            'parent_path': parent,
+            'root_path': root,
+            'dirs': dirs,
+        }, None
+    except PermissionError:
+        return None, "Permission denied."
+
+
 def read_file(path):
+    """Read a text/config file for editing."""
     safe = _safe_path(path)
     if not safe or not os.path.isfile(safe):
         return None, "File not found."
@@ -57,10 +165,15 @@ def read_file(path):
         return None, "File too large to edit (>2MB)."
     mime = mimetypes.guess_type(safe)[0] or ''
     if not (mime.startswith('text/') or mime in ('application/json', 'application/xml', 'application/javascript')):
-        # Try reading as text anyway for common config/code extensions
+        base = os.path.basename(safe).lower()
         ext = os.path.splitext(safe)[1].lower()
-        if ext not in ('.txt','.py','.php','.js','.ts','.html','.htm','.css','.sh','.conf',
-                       '.cfg','.ini','.env','.json','.xml','.yaml','.yml','.md','.sql','.log','.htaccess'):
+        allowed_exts = (
+            '.txt', '.py', '.php', '.js', '.ts', '.tsx', '.jsx', '.mjs', '.cjs',
+            '.vue', '.svelte', '.html', '.htm', '.css', '.scss', '.sh', '.conf',
+            '.cfg', '.ini', '.env', '.json', '.xml', '.yaml', '.yml', '.toml',
+            '.md', '.sql', '.log', '.htaccess', '.gitignore', '.svg',
+        )
+        if ext not in allowed_exts and not base.startswith('.env') and base not in ('dockerfile', 'makefile', '.htaccess', '.gitignore'):
             return None, "Binary file — cannot edit."
     try:
         with open(safe, 'r', errors='replace') as f:
@@ -68,39 +181,58 @@ def read_file(path):
     except PermissionError:
         return None, "Permission denied."
 
+
 def write_file(path, content):
+    """Save edited file contents safely."""
     safe = _safe_path(path)
-    if not safe:
+    if not safe or os.path.isdir(safe):
         return False, "Invalid path."
     try:
         with open(safe, 'w') as f:
             f.write(content)
+        _chown_for_session(safe)
         return True, "File saved."
     except PermissionError:
         return False, "Permission denied."
     except Exception as e:
         return False, str(e)
 
+
 def create_folder(parent, name):
+    """Create a new subfolder inside parent."""
     safe_parent = _safe_path(parent)
-    if not safe_parent:
+    if not safe_parent or not os.path.isdir(safe_parent):
         return False, "Invalid path."
-    name = os.path.basename(name)
-    target = os.path.join(safe_parent, name)
+    clean_name = (name or '').strip()
+    if not _validate_entry_name(clean_name):
+        return False, "Invalid folder name."
+    target = os.path.join(safe_parent, clean_name)
+    if not _safe_path(target):
+        return False, "Invalid destination path."
     try:
         os.makedirs(target, exist_ok=True)
+        _chown_for_session(target)
         return True, "Folder created."
     except PermissionError:
         return False, "Permission denied."
     except Exception as e:
         return False, str(e)
 
+
 def rename_entry(path, new_name):
+    """Rename a file or directory within its parent folder."""
     safe = _safe_path(path)
-    if not safe:
+    root = get_root_dir()
+    if not safe or not root or safe == '/' or safe == root:
         return False, "Invalid path."
-    new_name = os.path.basename(new_name)
-    dest = os.path.join(os.path.dirname(safe), new_name)
+    clean_name = (new_name or '').strip()
+    if not _validate_entry_name(clean_name):
+        return False, "Invalid new name."
+    dest = os.path.join(os.path.dirname(safe), clean_name)
+    if not _safe_path(dest):
+        return False, "Invalid destination path."
+    if os.path.lexists(dest):
+        return False, f"'{clean_name}' already exists."
     try:
         os.rename(safe, dest)
         return True, "Renamed successfully."
@@ -109,9 +241,30 @@ def rename_entry(path, new_name):
     except Exception as e:
         return False, str(e)
 
+
 def delete_entry(path):
+    """Delete a file, symlink, or directory within the allowed root."""
+    if not path or not isinstance(path, str) or '\x00' in path:
+        return False, "Invalid path."
+    root = get_root_dir()
+    if not root:
+        return False, "Invalid path."
+
+    raw_abs = os.path.abspath(path)
+    if os.path.islink(raw_abs):
+        parent_safe = _safe_path(os.path.dirname(raw_abs))
+        if not parent_safe or not _validate_entry_name(os.path.basename(raw_abs)):
+            return False, "Invalid path."
+        try:
+            os.unlink(raw_abs)
+            return True, "Deleted successfully."
+        except PermissionError:
+            return False, "Permission denied."
+        except Exception as e:
+            return False, str(e)
+
     safe = _safe_path(path)
-    if not safe or safe == '/':
+    if not safe or safe == '/' or safe == root:
         return False, "Invalid path."
     try:
         if os.path.isdir(safe):
@@ -124,40 +277,138 @@ def delete_entry(path):
     except Exception as e:
         return False, str(e)
 
+
 def save_upload(parent, file_storage):
+    """Save an uploaded file into parent."""
     safe_parent = _safe_path(parent)
-    if not safe_parent:
+    if not safe_parent or not os.path.isdir(safe_parent):
         return False, "Invalid path."
-    filename = os.path.basename(file_storage.filename)
-    if not filename:
+    filename = os.path.basename((file_storage.filename or '').replace('\\', '/'))
+    if not _validate_entry_name(filename):
         return False, "Invalid filename."
     dest = os.path.join(safe_parent, filename)
+    if not _safe_path(dest):
+        return False, "Invalid destination path."
     try:
         file_storage.save(dest)
+        _chown_for_session(dest)
         return True, f"'{filename}' uploaded."
     except PermissionError:
         return False, "Permission denied."
     except Exception as e:
         return False, str(e)
 
+
+def _resolve_source_entries(source_dir, names):
+    """Validate source_dir and each requested entry name inside it."""
+    root = get_root_dir()
+    safe_src_dir = _safe_path(source_dir)
+    if not root or not safe_src_dir or not os.path.isdir(safe_src_dir):
+        return None, None, "Invalid source directory."
+
+    if not names:
+        return None, None, "No files or folders selected."
+
+    resolved = []
+    for name in names:
+        if not _validate_entry_name(name):
+            return None, None, f"Invalid item name: {name}"
+        raw_item = os.path.join(safe_src_dir, name)
+        if os.path.islink(raw_item):
+            return None, None, f"Symlinks cannot be transferred: {name}"
+        safe_item = _safe_path(raw_item)
+        if not safe_item or safe_item == root or not os.path.exists(safe_item):
+            return None, None, f"Invalid or missing item: {name}"
+        resolved.append((name, safe_item))
+    return safe_src_dir, resolved, None
+
+
+def _transfer_entries(source_dir, names, dest_dir, mode, overwrite=False):
+    """Shared implementation for copy_entries and move_entries."""
+    safe_src_dir, items, err = _resolve_source_entries(source_dir, names)
+    if err:
+        return False, err
+
+    safe_dest_dir = _safe_path(dest_dir)
+    if not safe_dest_dir or not os.path.isdir(safe_dest_dir):
+        return False, "Invalid or inaccessible destination directory."
+
+    if os.path.abspath(safe_src_dir) == os.path.abspath(safe_dest_dir):
+        return False, "Source and destination folders are the same."
+
+    # Pre-validate every item before mutating the filesystem so partial states are minimized
+    planned = []
+    for name, src in items:
+        dst = os.path.abspath(os.path.join(safe_dest_dir, name))
+        if not _safe_path(dst):
+            return False, f"Destination path not allowed for '{name}'."
+        if os.path.isdir(src) and _is_within(dst, src):
+            return False, f"Cannot {mode} '{name}' into itself or its subdirectory."
+        if os.path.lexists(dst) and not overwrite:
+            return False, f"'{name}' already exists in destination. Enable overwrite to replace it."
+        planned.append((name, src, dst))
+
+    completed = 0
+    for name, src, dst in planned:
+        try:
+            if os.path.lexists(dst):
+                if os.path.isdir(dst) and not os.path.islink(dst):
+                    shutil.rmtree(dst)
+                else:
+                    os.remove(dst)
+
+            if mode == 'copy':
+                if os.path.isdir(src):
+                    shutil.copytree(src, dst, symlinks=False)
+                else:
+                    shutil.copy2(src, dst)
+                _chown_for_session(dst, recursive=True)
+            else:
+                shutil.move(src, dst)
+                _chown_for_session(dst, recursive=True)
+            completed += 1
+        except PermissionError:
+            return False, f"Permission denied while attempting to {mode} '{name}'."
+        except Exception as e:
+            return False, f"Failed to {mode} '{name}': {str(e)}"
+
+    verb = "Copied" if mode == 'copy' else "Moved"
+    label = "item" if completed == 1 else "items"
+    return True, f"{verb} {completed} {label} to {safe_dest_dir}."
+
+
+def copy_entries(source_dir, names, dest_dir, overwrite=False):
+    """Copy selected files/folders from source_dir into dest_dir."""
+    return _transfer_entries(source_dir, names, dest_dir, mode='copy', overwrite=overwrite)
+
+
+def move_entries(source_dir, names, dest_dir, overwrite=False):
+    """Move selected files/folders from source_dir into dest_dir."""
+    return _transfer_entries(source_dir, names, dest_dir, mode='move', overwrite=overwrite)
+
+
 def compress_entries(parent, names, archive_name, fmt):
     """Compress selected files/folders into an archive inside parent dir."""
     safe_parent = _safe_path(parent)
-    if not safe_parent:
+    if not safe_parent or not os.path.isdir(safe_parent):
         return False, "Invalid path."
 
-    archive_name = os.path.basename(archive_name)
-    if not archive_name:
+    archive_name = (archive_name or '').strip()
+    if not _validate_entry_name(archive_name):
         return False, "Invalid archive name."
 
-    # Validate all targets
     targets = []
     for name in names:
-        full = os.path.join(safe_parent, os.path.basename(name))
+        if not _validate_entry_name(name):
+            return False, f"Invalid item name: {name}"
+        full = os.path.join(safe_parent, name)
         safe = _safe_path(full)
         if not safe or not os.path.exists(safe):
             return False, f"Invalid or missing: {name}"
-        targets.append(os.path.basename(safe))
+        targets.append(name)
+
+    if not targets:
+        return False, "No files or folders selected."
 
     dest = os.path.join(safe_parent, archive_name)
 
@@ -181,12 +432,58 @@ def compress_entries(parent, names, archive_name, fmt):
         else:
             return False, "Unsupported format."
 
+        if not _safe_path(dest):
+            return False, "Invalid destination archive path."
+
         res = subprocess.run(cmd, capture_output=True, text=True, cwd=safe_parent)
         if res.returncode != 0:
             return False, res.stderr.strip() or "Compression failed."
+        _chown_for_session(dest)
         return True, f"Archive created: {os.path.basename(dest)}"
     except Exception as e:
         return False, str(e)
+
+
+def _validate_archive_members(archive_path, extract_to):
+    """Verify zip/tar archive members do not escape extract_to via traversal or symlinks."""
+    lower = archive_path.lower()
+    if lower.endswith('.zip'):
+        try:
+            with zipfile.ZipFile(archive_path, 'r') as zf:
+                for info in zf.infolist():
+                    member = info.filename
+                    if not member or '\x00' in member or member.startswith(('/', '\\')):
+                        return False, f"Unsafe archive path rejected: {member}"
+                    is_symlink = ((info.external_attr >> 16) & 0o170000) == 0o120000
+                    if is_symlink:
+                        return False, f"Symlink entries in zip archives are not allowed: {member}"
+                    target = os.path.abspath(os.path.join(extract_to, member))
+                    if not _is_within(target, extract_to):
+                        return False, f"Archive path traversal rejected: {member}"
+            return True, ""
+        except zipfile.BadZipFile:
+            return False, "Invalid or corrupted zip archive."
+
+    if any(lower.endswith(ext) for ext in ('.tar.gz', '.tgz', '.tar.bz2', '.tar.xz', '.tar')):
+        try:
+            with tarfile.open(archive_path, 'r:*') as tf:
+                for member in tf.getmembers():
+                    mname = member.name
+                    if not mname or '\x00' in mname or mname.startswith(('/', '\\')):
+                        return False, f"Unsafe archive path rejected: {mname}"
+                    if member.issym() or member.islnk():
+                        link_base = os.path.dirname(os.path.abspath(os.path.join(extract_to, mname)))
+                        link_target = os.path.abspath(os.path.join(link_base, member.linkname))
+                        if member.linkname.startswith('/') or not _is_within(link_target, extract_to):
+                            return False, f"Unsafe archive link rejected: {mname}"
+                    target = os.path.abspath(os.path.join(extract_to, mname))
+                    if not _is_within(target, extract_to):
+                        return False, f"Archive path traversal rejected: {mname}"
+            return True, ""
+        except tarfile.TarError:
+            return False, "Invalid or corrupted tar archive."
+
+    return True, ""
 
 
 def decompress_entry(path, dest_dir=None):
@@ -196,21 +493,25 @@ def decompress_entry(path, dest_dir=None):
         return False, "File not found."
 
     extract_to = _safe_path(dest_dir) if dest_dir else os.path.dirname(safe)
-    if not extract_to:
+    if not extract_to or not os.path.isdir(extract_to):
         return False, "Invalid destination."
+
+    ok_archive, err_archive = _validate_archive_members(safe, extract_to)
+    if not ok_archive:
+        return False, err_archive
 
     name = safe.lower()
     try:
         if name.endswith('.zip'):
             cmd = ['unzip', '-o', safe, '-d', extract_to]
         elif name.endswith('.tar.gz') or name.endswith('.tgz'):
-            cmd = ['tar', '-xzf', safe, '-C', extract_to]
+            cmd = ['tar', '--no-same-owner', '-xzf', safe, '-C', extract_to]
         elif name.endswith('.tar.bz2'):
-            cmd = ['tar', '-xjf', safe, '-C', extract_to]
+            cmd = ['tar', '--no-same-owner', '-xjf', safe, '-C', extract_to]
         elif name.endswith('.tar.xz'):
-            cmd = ['tar', '-xJf', safe, '-C', extract_to]
+            cmd = ['tar', '--no-same-owner', '-xJf', safe, '-C', extract_to]
         elif name.endswith('.tar'):
-            cmd = ['tar', '-xf', safe, '-C', extract_to]
+            cmd = ['tar', '--no-same-owner', '-xf', safe, '-C', extract_to]
         elif name.endswith('.gz'):
             cmd = ['gzip', '-dk', safe]
         elif name.endswith('.bz2'):
@@ -223,12 +524,14 @@ def decompress_entry(path, dest_dir=None):
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode != 0:
             return False, res.stderr.strip() or "Extraction failed."
+        _chown_for_session(extract_to, recursive=True)
         return True, "Extracted successfully."
     except Exception as e:
         return False, str(e)
 
 
 ARCHIVE_EXTS = ('.zip', '.tar.gz', '.tgz', '.tar.bz2', '.tar.xz', '.tar', '.gz', '.bz2', '.xz')
+
 
 def is_archive(name):
     n = name.lower()

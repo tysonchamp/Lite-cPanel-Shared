@@ -4,9 +4,12 @@ from urllib.parse import quote
 from security_mgr import validate_input
 import os
 
-from filemanager_mgr import (get_root_dir, create_folder, save_upload, compress_entries,
-                             decompress_entry, rename_entry, delete_entry, write_file,
-                             list_dir, is_archive, read_file, _safe_path)
+from filemanager_mgr import (
+    get_root_dir, create_folder, save_upload, compress_entries,
+    decompress_entry, rename_entry, delete_entry, write_file,
+    list_dir, list_subdirs, copy_entries, move_entries,
+    is_archive, read_file, _safe_path,
+)
 
 from ftp_mgr import (check_pureftpd_installed, create_ftp_user, delete_ftp_user, 
                      change_ftp_password, get_ftp_users, get_sftp_status, 
@@ -18,39 +21,66 @@ filemanager_bp = Blueprint('filemanager', __name__)
 @login_required
 def filemanager_route():
     root = get_root_dir()
-    path = request.args.get('path', root)
+    if not root:
+        flash("Access denied: Invalid user home directory.", "danger")
+        return redirect(url_for('dashboard.dashboard'))
+
+    path = request.args.get('path') or root
 
     if request.method == 'POST':
         action = request.form.get('action')
-        redirect_path = request.form.get('redirect_path', path)
+        redirect_path = request.form.get('redirect_path') or path
 
         if action == 'mkdir':
-            ok, msg = create_folder(request.form.get('path', path), request.form.get('name', ''))
+            target_dir = request.form.get('path') or path
+            ok, msg = create_folder(target_dir, request.form.get('name', ''))
             flash(msg, 'success' if ok else 'danger')
-            return redirect(url_for('filemanager.filemanager_route') + f'?path={quote(request.form.get("path", path))}')
+            return redirect(url_for('filemanager.filemanager_route') + f'?path={quote(target_dir)}')
 
         elif action == 'upload':
-            upload_path = request.form.get('path', path)
+            upload_path = request.form.get('path') or path
             files = request.files.getlist('file')
+            all_ok = True
             for f in files:
                 ok, msg = save_upload(upload_path, f)
+                if not ok:
+                    all_ok = False
                 flash(msg, 'success' if ok else 'danger')
-            
+
             if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-                return jsonify({'success': True, 'redirect': url_for('filemanager.filemanager_route') + f'?path={quote(upload_path)}'})
-                
+                return jsonify({'success': all_ok, 'redirect': url_for('filemanager.filemanager_route') + f'?path={quote(upload_path)}'})
+
             return redirect(url_for('filemanager.filemanager_route') + f'?path={quote(upload_path)}')
 
         elif action == 'compress':
+            compress_path = request.form.get('path') or path
             names = request.form.getlist('names')
             archive_name = request.form.get('archive_name', 'archive')
             fmt = request.form.get('fmt', 'zip')
-            ok, msg = compress_entries(path, names, archive_name, fmt)
+            ok, msg = compress_entries(compress_path, names, archive_name, fmt)
             flash(msg, 'success' if ok else 'danger')
-            return redirect(url_for('filemanager.filemanager_route') + f'?path={quote(path)}')
+            return redirect(url_for('filemanager.filemanager_route') + f'?path={quote(compress_path)}')
+
+        elif action == 'copy':
+            source_dir = request.form.get('source_dir') or path
+            names = request.form.getlist('names')
+            dest_dir = request.form.get('dest_dir', '')
+            overwrite = request.form.get('overwrite') == '1'
+            ok, msg = copy_entries(source_dir, names, dest_dir, overwrite=overwrite)
+            flash(msg, 'success' if ok else 'danger')
+            return redirect(url_for('filemanager.filemanager_route') + f'?path={quote(redirect_path)}')
+
+        elif action == 'move':
+            source_dir = request.form.get('source_dir') or path
+            names = request.form.getlist('names')
+            dest_dir = request.form.get('dest_dir', '')
+            overwrite = request.form.get('overwrite') == '1'
+            ok, msg = move_entries(source_dir, names, dest_dir, overwrite=overwrite)
+            flash(msg, 'success' if ok else 'danger')
+            return redirect(url_for('filemanager.filemanager_route') + f'?path={quote(redirect_path)}')
 
         elif action == 'extract':
-            ok, msg = decompress_entry(request.form.get('path', ''), os.path.dirname(request.form.get('path', '')))
+            ok, msg = decompress_entry(request.form.get('path', ''))
             flash(msg, 'success' if ok else 'danger')
             return redirect(url_for('filemanager.filemanager_route') + f'?path={quote(redirect_path)}')
 
@@ -72,7 +102,9 @@ def filemanager_route():
     data, err = list_dir(path)
     if err:
         flash(err, 'danger')
-        data = {'path': root, 'entries': [], 'parent': root}
+        data, fallback_err = list_dir(root)
+        if fallback_err:
+            data = {'path': root, 'entries': [], 'parent': root, 'root_dir': root}
 
     for e in data['entries']:
         e['is_archive'] = not e['is_dir'] and is_archive(e['name'])
@@ -80,6 +112,7 @@ def filemanager_route():
     return render_template('filemanager.html',
                            current_path=data['path'],
                            parent_path=data['parent'],
+                           root_dir=data.get('root_dir', root),
                            entries=data['entries'])
 
 @filemanager_bp.route('/filemanager/read')
@@ -90,6 +123,19 @@ def filemanager_read():
     if err:
         return jsonify({'error': err})
     return jsonify({'content': content})
+
+
+@filemanager_bp.route('/filemanager/dirs')
+@login_required
+def filemanager_dirs():
+    root = get_root_dir()
+    if not root:
+        return jsonify({'error': 'Invalid user root directory.'}), 403
+    path = request.args.get('path') or root
+    data, err = list_subdirs(path)
+    if err:
+        return jsonify({'error': err}), 400
+    return jsonify(data)
 
 @filemanager_bp.route('/filemanager/download')
 @login_required
