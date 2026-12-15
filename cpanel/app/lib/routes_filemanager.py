@@ -7,8 +7,8 @@ import os
 from filemanager_mgr import (
     get_root_dir, create_folder, save_upload, compress_entries,
     decompress_entry, rename_entry, delete_entry, write_file,
-    list_dir, list_subdirs, copy_entries, move_entries, chown_entries,
-    infer_home_owner_username, is_archive, read_file, _safe_path,
+    list_dir, list_subdirs, copy_entries, move_entries, fix_access_entries,
+    infer_home_owner_username, is_www_data_in_group, is_archive, read_file, _safe_path,
 )
 
 from ftp_mgr import (check_pureftpd_installed, create_ftp_user, delete_ftp_user, 
@@ -99,16 +99,36 @@ def filemanager_route():
             flash(msg, 'success' if ok else 'danger')
             return redirect(url_for('filemanager.filemanager_route') + f'?path={quote(redirect_path)}')
 
-        elif action == 'chown':
-            if session.get('role') != 'admin':
-                flash('Access denied: Admin privileges required to change ownership.', 'danger')
-                return redirect(url_for('filemanager.filemanager_route') + f'?path={quote(redirect_path)}')
+        elif action in ('chown', 'fix_access'):
             source_dir = request.form.get('source_dir') or path
             names = request.form.getlist('names')
-            owner = request.form.get('owner', '')
-            group = request.form.get('group', '')
+            perm_preset = request.form.get('perm_preset') or ('keep' if action == 'chown' else 'web_standard')
+            custom_mode = request.form.get('custom_mode', '')
             recursive = request.form.get('recursive') == '1'
-            ok, msg = chown_entries(source_dir, names, owner, group=group, recursive=recursive)
+
+            if session.get('role') == 'admin':
+                owner = request.form.get('owner', '')
+                group = request.form.get('group', '')
+                ok, msg = fix_access_entries(
+                    source_dir,
+                    names,
+                    owner=owner,
+                    group=group,
+                    perm_preset=perm_preset,
+                    custom_mode=custom_mode,
+                    recursive=recursive,
+                    enforce_session_owner=False,
+                )
+            else:
+                # Non-admin users never supply owner/group; backend auto-detects session username
+                ok, msg = fix_access_entries(
+                    source_dir,
+                    names,
+                    perm_preset=perm_preset,
+                    custom_mode=custom_mode,
+                    recursive=recursive,
+                    enforce_session_owner=True,
+                )
             flash(msg, 'success' if ok else 'danger')
             return redirect(url_for('filemanager.filemanager_route') + f'?path={quote(redirect_path)}')
 
@@ -124,8 +144,11 @@ def filemanager_route():
 
     is_admin = session.get('role') == 'admin'
     suggested_owner = ''
+    default_perm_preset = 'keep'
     if is_admin:
         suggested_owner = infer_home_owner_username(os.path.join(data['path'], '_')) or ''
+    else:
+        default_perm_preset = 'web_group' if is_www_data_in_group(session.get('username')) else 'web_standard'
 
     return render_template('filemanager.html',
                            current_path=data['path'],
@@ -133,6 +156,7 @@ def filemanager_route():
                            root_dir=data.get('root_dir', root),
                            is_admin=is_admin,
                            suggested_owner=suggested_owner,
+                           default_perm_preset=default_perm_preset,
                            entries=data['entries'])
 
 @filemanager_bp.route('/filemanager/read')

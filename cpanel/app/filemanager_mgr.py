@@ -1,6 +1,7 @@
 import grp
 import os
 import pwd
+import re
 import shutil
 import subprocess
 import tarfile
@@ -456,21 +457,95 @@ def move_entries(source_dir, names, dest_dir, overwrite=False):
     return _transfer_entries(source_dir, names, dest_dir, mode='move', overwrite=overwrite)
 
 
-def chown_entries(source_dir, names, owner, group=None, recursive=True):
-    """Change user/group ownership on selected files or directories (admin-only)."""
+PERM_PRESETS = {
+    'web_standard': (0o755, 0o644),
+    'web_group': (0o770, 0o660),
+    'private': (0o700, 0o600),
+}
+
+
+def is_www_data_in_group(group_name):
+    """Return True if www-data is a member of group_name (private-group web access)."""
+    if not group_name:
+        return False
+    try:
+        return 'www-data' in grp.getgrnam(group_name).gr_mem
+    except KeyError:
+        return False
+
+
+def _apply_chmod(target_path, dir_mode, file_mode, recursive=False):
+    """Apply directory/file octal modes to target_path without following symlinks."""
+    if not target_path or os.path.islink(target_path):
+        return
+    try:
+        if os.path.isdir(target_path):
+            if dir_mode is not None:
+                os.chmod(target_path, dir_mode)
+        elif file_mode is not None:
+            os.chmod(target_path, file_mode)
+    except OSError:
+        pass
+
+    if recursive and os.path.isdir(target_path):
+        for dirpath, dirnames, filenames in os.walk(target_path, followlinks=False):
+            if dir_mode is not None:
+                for dname in dirnames:
+                    full_d = os.path.join(dirpath, dname)
+                    if not os.path.islink(full_d):
+                        try:
+                            os.chmod(full_d, dir_mode)
+                        except OSError:
+                            pass
+            if file_mode is not None:
+                for fname in filenames:
+                    full_f = os.path.join(dirpath, fname)
+                    if not os.path.islink(full_f):
+                        try:
+                            os.chmod(full_f, file_mode)
+                        except OSError:
+                            pass
+
+
+def fix_access_entries(
+    source_dir,
+    names,
+    owner=None,
+    group=None,
+    perm_preset='keep',
+    custom_mode=None,
+    recursive=True,
+    enforce_session_owner=False,
+):
+    """Fix ownership and/or permissions on selected files or folders."""
     safe_src_dir, items, err = _resolve_source_entries(source_dir, names)
     if err:
         return False, err
 
-    owner_clean = (owner or '').strip()
-    if not owner_clean:
-        return False, "Owner username is required."
+    # Resolve target owner/group
+    if enforce_session_owner:
+        try:
+            from flask import session
+            session_user = (session.get('username') or '').strip()
+        except Exception:
+            session_user = ''
+        if not session_user:
+            return False, "Unable to detect user account."
+        owner_clean = session_user
+        group_clean = session_user
+    else:
+        owner_clean = (owner or '').strip()
+        if not owner_clean:
+            owner_clean = infer_home_owner_username(os.path.join(safe_src_dir, '_')) or ''
+        if not owner_clean:
+            return False, "Owner username is required."
+        group_clean = (group or '').strip()
+
     try:
         pw = pwd.getpwnam(owner_clean)
     except KeyError:
         return False, f"System user '{owner_clean}' does not exist."
 
-    group_clean = (group or '').strip()
     if group_clean:
         try:
             gr = grp.getgrnam(group_clean)
@@ -485,11 +560,49 @@ def chown_entries(source_dir, names, owner, group=None, recursive=True):
         except KeyError:
             group_label = str(gid)
 
+    # Resolve permission preset or custom 3-digit octal mode
+    dir_mode = None
+    file_mode = None
+    perm_label = None
+    preset = (perm_preset or 'keep').strip()
+    if preset == 'keep':
+        pass
+    elif preset in PERM_PRESETS:
+        dir_mode, file_mode = PERM_PRESETS[preset]
+        perm_label = f"{oct(dir_mode)[2:]}/{oct(file_mode)[2:]}"
+    elif preset == 'custom':
+        raw_mode = (custom_mode or '').strip()
+        if not re.fullmatch(r'[0-7]{3}', raw_mode):
+            return False, "Custom permissions must be a 3-digit octal value (e.g. 755 or 644)."
+        mode_val = int(raw_mode, 8)
+        dir_mode = mode_val
+        file_mode = mode_val
+        perm_label = raw_mode
+    else:
+        return False, "Invalid permission preset."
+
     for _, src in items:
         _apply_lchown(src, pw.pw_uid, gid, recursive=recursive)
+        if dir_mode is not None or file_mode is not None:
+            _apply_chmod(src, dir_mode, file_mode, recursive=recursive)
 
     label = "item" if len(items) == 1 else "items"
+    if perm_label:
+        return True, f"Updated ownership ({pw.pw_name}:{group_label}) and permissions ({perm_label}) for {len(items)} {label}."
     return True, f"Ownership updated to {pw.pw_name}:{group_label} for {len(items)} {label}."
+
+
+def chown_entries(source_dir, names, owner, group=None, recursive=True):
+    """Change user/group ownership on selected files or directories (admin helper)."""
+    return fix_access_entries(
+        source_dir,
+        names,
+        owner=owner,
+        group=group,
+        perm_preset='keep',
+        recursive=recursive,
+        enforce_session_owner=False,
+    )
 
 
 def compress_entries(parent, names, archive_name, fmt):
