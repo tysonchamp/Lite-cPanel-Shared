@@ -11,8 +11,8 @@ from flask import session
 def register_terminal_websocket(sock):
     @sock.route('/terminal/ws')
     def terminal_ws(ws):
-        # Security: ensure user is logged in
-        if not session.get('logged_in'):
+        # Security: ensure user is logged in and has admin privileges
+        if not session.get('logged_in') or session.get('role') != 'admin':
             ws.close()
             return
 

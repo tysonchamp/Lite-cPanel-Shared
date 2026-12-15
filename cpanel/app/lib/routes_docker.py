@@ -16,10 +16,15 @@ docker_bp = Blueprint('docker', __name__)
 @docker_bp.route('/docker', methods=['GET', 'POST'])
 @login_required
 def docker_route():
+    is_admin = session.get('role') == 'admin'
+
     if request.method == 'POST':
         action = request.form.get('action')
 
         if action in ['start', 'stop', 'restart', 'rm']:
+            if not is_admin:
+                flash("Access denied. Host Docker container controls require admin privileges.", "danger")
+                return redirect(url_for('docker.docker_route'))
             container_id = request.form.get('container_id')
             success, message = manage_container(action, container_id)
             if success:
@@ -28,6 +33,9 @@ def docker_route():
                 flash(message, 'danger')
 
         elif action == 'run':
+            if not is_admin:
+                flash("Access denied. Host Docker container creation requires admin privileges.", "danger")
+                return redirect(url_for('docker.docker_route'))
             image = request.form.get('image')
             name = request.form.get('name', '')
             port_mapping = request.form.get('port_mapping', '')
@@ -90,6 +98,9 @@ def docker_route():
                 flash(message, 'danger')
                 
         elif action == 'proxy_compose_up':
+            if not is_admin:
+                flash("Access denied. Host Docker Compose execution requires admin privileges.", "danger")
+                return redirect(url_for('docker.docker_route'))
             domain = request.form.get('domain')
             role = session.get('role')
             username = session.get('username')
@@ -139,7 +150,7 @@ def docker_route():
         return redirect(url_for('docker.docker_route'))
 
     docker_installed = is_docker_installed()
-    containers = list_containers() if docker_installed else []
+    containers = list_containers() if (docker_installed and is_admin) else []
     docker_apps = get_docker_apps(session.get('role'), session.get('username'))
     
     return render_template('docker.html', 

@@ -1,0 +1,213 @@
+{% extends 'base.html' %}
+{% block header_title %}User Isolation &amp; Kernel Hardening{% endblock %}
+{% block content %}
+
+<!-- Host Hardening Status & Controls -->
+<div class="row mb-4">
+  <div class="col-lg-7 mb-3 mb-lg-0">
+    <div class="card shadow-sm border-0 h-100">
+      <div class="card-header bg-white border-bottom d-flex justify-content-between align-items-center">
+        <h5 class="mb-0"><i class="fas fa-shield-alt text-success me-2"></i>Host Security &amp; Kernel Hardening</h5>
+        <form method="POST" action="{{ url_for('admin.admin_isolation') }}" class="mb-0">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="action" value="apply_host_hardening">
+          <button type="submit" class="btn btn-sm btn-success">
+            <i class="fas fa-lock me-1"></i>Apply Host Hardening
+          </button>
+        </form>
+      </div>
+      <div class="card-body">
+        <div class="row g-3 small">
+          <div class="col-md-6">
+            <div class="border rounded p-3 h-100">
+              <div class="fw-bold text-muted mb-1">Kernel Sysctl Hardening</div>
+              <div class="d-flex justify-content-between align-items-center">
+                <span>{{ overview.host.sysctl_ok_count }} / {{ overview.host.sysctl_total }} active</span>
+                {% if overview.host.sysctl_ok_count == overview.host.sysctl_total %}
+                <span class="badge bg-success">Hardened</span>
+                {% elif overview.host.sysctl_ok_count > 0 %}
+                <span class="badge bg-warning text-dark">Partial</span>
+                {% else %}
+                <span class="badge bg-secondary">Not Applied</span>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+          <div class="col-md-6">
+            <div class="border rounded p-3 h-100">
+              <div class="fw-bold text-muted mb-1">/proc Process Hiding (hidepid=2)</div>
+              <div class="d-flex justify-content-between align-items-center">
+                <span>Cross-user PID visibility</span>
+                {% if overview.host.proc_hidepid %}
+                <span class="badge bg-success">Protected</span>
+                {% else %}
+                <span class="badge bg-warning text-dark">Exposed</span>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+          <div class="col-md-6">
+            <div class="border rounded p-3 h-100">
+              <div class="fw-bold text-muted mb-1">AppArmor Profiles</div>
+              <div class="d-flex justify-content-between align-items-center">
+                <span>PHP-FPM &amp; Node.js MAC</span>
+                {% if overview.host.apparmor_loaded %}
+                <span class="badge bg-success">Loaded</span>
+                {% else %}
+                <span class="badge bg-secondary">Inactive</span>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+          <div class="col-md-6">
+            <div class="border rounded p-3 h-100">
+              <div class="fw-bold text-muted mb-1">Shared Node.js Runtime</div>
+              <div class="d-flex justify-content-between align-items-center">
+                <span class="font-monospace text-truncate" style="max-width: 170px;" title="{{ overview.host.system_node or 'Not found' }}">{{ overview.host.system_node or 'Not found' }}</span>
+                {% if overview.host.system_node %}
+                <span class="badge bg-success">Ready</span>
+                {% else %}
+                <span class="badge bg-warning text-dark">Missing</span>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="mt-3 small text-muted">
+          <i class="fas fa-check-circle text-success me-1"></i> Terminal WebSocket &amp; host Docker controls are locked to <code>admin</code>.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Global Policies & Bulk Migration -->
+  <div class="col-lg-5">
+    <div class="card shadow-sm border-0 h-100">
+      <div class="card-header bg-white border-bottom">
+        <h5 class="mb-0"><i class="fas fa-sliders-h text-primary me-2"></i>Isolation Policy &amp; Migration</h5>
+      </div>
+      <div class="card-body">
+        <form method="POST" action="{{ url_for('admin.admin_isolation') }}" class="mb-3">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="action" value="save_settings">
+          <div class="form-check form-switch mb-2">
+            <input class="form-check-input" type="checkbox" name="auto_isolate_new_users" value="1" id="autoIsoNew" {% if overview.settings.auto_isolate_new_users %}checked{% endif %}>
+            <label class="form-check-label small fw-semibold" for="autoIsoNew">Auto-isolate newly created shared users</label>
+          </div>
+          <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" name="default_strict_php" value="1" id="defaultStrictPhp" {% if overview.settings.default_strict_php %}checked{% endif %}>
+            <label class="form-check-label small" for="defaultStrictPhp">Disable dangerous PHP functions by default (<code>exec</code>, <code>shell_exec</code>, <code>proc_open</code>)</label>
+          </div>
+          <button type="submit" class="btn btn-sm btn-primary">Save Policy</button>
+        </form>
+
+        <hr>
+
+        <div class="d-flex justify-content-between align-items-center mb-2 small">
+          <span>Isolated Accounts:</span>
+          <strong>{{ overview.isolated_users }} / {{ overview.total_users }}</strong>
+        </div>
+        <form method="POST" action="{{ url_for('admin.admin_isolation') }}" onsubmit="return confirm('Sequentially migrate all remaining non-isolated users? Each user is backed up before cutover and rolled back individually on failure.');">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="action" value="isolate_all">
+          <input type="hidden" name="strict_php" value="{{ '1' if overview.settings.default_strict_php else '0' }}">
+          <button type="submit" class="btn btn-sm btn-outline-primary w-100" {% if overview.isolated_users == overview.total_users %}disabled{% endif %}>
+            <i class="fas fa-layer-group me-1"></i>Isolate All Remaining Users
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Per-User Canary Migration & Status Table -->
+<div class="card shadow-sm border-0">
+  <div class="card-header bg-white border-bottom d-flex justify-content-between align-items-center">
+    <h5 class="mb-0"><i class="fas fa-users-cog text-primary me-2"></i>Pre-Flight Audit &amp; Per-User Isolation</h5>
+    <span class="small text-muted">Canary recommended: isolate one user first, verify sites, then roll out</span>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0 small">
+        <thead class="table-light">
+          <tr>
+            <th class="ps-4">User</th>
+            <th>Plan</th>
+            <th>Status</th>
+            <th>Domains / PHP</th>
+            <th>Next.js / Root PM2</th>
+            <th>FTP Accounts</th>
+            <th class="text-end pe-4">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for u in overview.users %}
+          <tr>
+            <td class="ps-4 fw-bold">{{ u.username }}</td>
+            <td><span class="badge bg-secondary">{{ u.plan }}</span></td>
+            <td>
+              {% if u.isolated %}
+              <span class="badge bg-success"><i class="fas fa-lock me-1"></i>Isolated</span>
+              {% if u.strict_php %}
+              <span class="badge bg-info text-dark">Strict PHP</span>
+              {% endif %}
+              {% else %}
+              <span class="badge bg-warning text-dark">Legacy (Shared)</span>
+              {% endif %}
+            </td>
+            <td>
+              {{ u.domains_count }} domain(s)
+              {% if u.php_versions %}
+              <div class="text-muted font-monospace">PHP: {{ u.php_versions|join(', ') }}</div>
+              {% endif %}
+            </td>
+            <td>
+              {{ u.nextjs_apps|length }} app(s)
+              {% if u.root_pm2_apps %}
+              <div class="text-danger">In root PM2: {{ u.root_pm2_apps|join(', ') }}</div>
+              {% endif %}
+            </td>
+            <td>
+              {% if u.ftp_accounts %}
+              <span class="font-monospace">{{ u.ftp_accounts|join(', ') }}</span>
+              {% else %}
+              <span class="text-muted">—</span>
+              {% endif %}
+            </td>
+            <td class="text-end pe-4">
+              <div class="d-flex gap-1 justify-content-end">
+                <form method="POST" action="{{ url_for('admin.admin_isolation') }}" class="mb-0">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="action" value="isolate_user">
+                  <input type="hidden" name="username" value="{{ u.username }}">
+                  <input type="hidden" name="strict_php" value="{{ '1' if overview.settings.default_strict_php else '0' }}">
+                  <button type="submit" class="btn btn-sm btn-outline-success" title="{{ 'Re-sync Isolation' if u.isolated else 'Isolate User' }}">
+                    <i class="fas fa-shield-alt me-1"></i>{{ 'Re-sync' if u.isolated else 'Isolate' }}
+                  </button>
+                </form>
+                {% if u.isolated %}
+                <form method="POST" action="{{ url_for('admin.admin_isolation') }}" class="mb-0" onsubmit="return confirm('Revert {{ u.username }} back to legacy shared vhosts?');">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="action" value="revert_user">
+                  <input type="hidden" name="username" value="{{ u.username }}">
+                  <button type="submit" class="btn btn-sm btn-outline-warning" title="Revert to Legacy">
+                    <i class="fas fa-undo me-1"></i>Revert
+                  </button>
+                </form>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="7" class="text-center py-4 text-muted">No shared hosting users found.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+

@@ -21,7 +21,11 @@ def _init_db(conn):
             max_databases INTEGER,
             max_mongodb INTEGER DEFAULT 0,
             max_nextjs INTEGER,
-            max_docker INTEGER DEFAULT 0
+            max_docker INTEGER DEFAULT 0,
+            cpu_quota_percent INTEGER DEFAULT 100,
+            memory_max_mb INTEGER DEFAULT 1024,
+            tasks_max INTEGER DEFAULT 128,
+            io_weight INTEGER DEFAULT 100
         )
     ''')
     cursor.execute('''
@@ -56,6 +60,33 @@ def _init_db(conn):
         cursor.execute("ALTER TABLE plans ADD COLUMN max_docker INTEGER DEFAULT 0")
     except sqlite3.OperationalError:
         pass
+
+    for col_def in (
+        "cpu_quota_percent INTEGER DEFAULT 100",
+        "memory_max_mb INTEGER DEFAULT 1024",
+        "tasks_max INTEGER DEFAULT 128",
+        "io_weight INTEGER DEFAULT 100",
+    ):
+        try:
+            cursor.execute(f"ALTER TABLE plans ADD COLUMN {col_def}")
+        except sqlite3.OperationalError:
+            pass
+
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS user_isolation (
+            username TEXT PRIMARY KEY,
+            isolated INTEGER DEFAULT 0,
+            strict_php INTEGER DEFAULT 0,
+            mode TEXT DEFAULT 'systemd',
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS isolation_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT
+        )
+    ''')
         
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS nextjs_ports (
@@ -120,17 +151,33 @@ def get_plans():
     cursor.execute("SELECT * FROM plans")
     plans = {}
     for row in cursor.fetchall():
+        keys = row.keys()
         plans[row['name']] = {
             "max_domains": row['max_domains'],
             "max_databases": row['max_databases'],
             "max_mongodb": row['max_mongodb'],
             "max_nextjs": row['max_nextjs'],
-            "max_docker": row['max_docker']
+            "max_docker": row['max_docker'],
+            "cpu_quota_percent": row['cpu_quota_percent'] if 'cpu_quota_percent' in keys and row['cpu_quota_percent'] is not None else 100,
+            "memory_max_mb": row['memory_max_mb'] if 'memory_max_mb' in keys and row['memory_max_mb'] is not None else 1024,
+            "tasks_max": row['tasks_max'] if 'tasks_max' in keys and row['tasks_max'] is not None else 128,
+            "io_weight": row['io_weight'] if 'io_weight' in keys and row['io_weight'] is not None else 100,
         }
     conn.close()
     return plans
 
-def add_plan(name, max_domains, max_databases, max_nextjs, max_mongodb=0, max_docker=0):
+def add_plan(
+    name,
+    max_domains,
+    max_databases,
+    max_nextjs,
+    max_mongodb=0,
+    max_docker=0,
+    cpu_quota_percent=100,
+    memory_max_mb=1024,
+    tasks_max=128,
+    io_weight=100,
+):
     conn = _get_conn()
     cursor = conn.cursor()
     cursor.execute("SELECT name FROM plans WHERE name = ?", (name,))
@@ -139,8 +186,18 @@ def add_plan(name, max_domains, max_databases, max_nextjs, max_mongodb=0, max_do
         return False, "Plan already exists."
     
     cursor.execute(
-        "INSERT INTO plans (name, max_domains, max_databases, max_nextjs, max_mongodb, max_docker) VALUES (?, ?, ?, ?, ?, ?)",
-        (name, int(max_domains), int(max_databases), int(max_nextjs), int(max_mongodb), int(max_docker))
+        """
+        INSERT INTO plans (
+            name, max_domains, max_databases, max_nextjs, max_mongodb, max_docker,
+            cpu_quota_percent, memory_max_mb, tasks_max, io_weight
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            name, int(max_domains), int(max_databases), int(max_nextjs),
+            int(max_mongodb), int(max_docker),
+            max(10, int(cpu_quota_percent)), max(128, int(memory_max_mb)),
+            max(16, int(tasks_max)), max(10, min(10000, int(io_weight))),
+        )
     )
     conn.commit()
     conn.close()
@@ -164,7 +221,18 @@ def delete_plan(name):
     conn.close()
     return True, "Plan deleted."
 
-def update_plan(name, max_domains, max_databases, max_nextjs, max_mongodb=0, max_docker=0):
+def update_plan(
+    name,
+    max_domains,
+    max_databases,
+    max_nextjs,
+    max_mongodb=0,
+    max_docker=0,
+    cpu_quota_percent=100,
+    memory_max_mb=1024,
+    tasks_max=128,
+    io_weight=100,
+):
     conn = _get_conn()
     cursor = conn.cursor()
     cursor.execute("SELECT name FROM plans WHERE name = ?", (name,))
@@ -173,11 +241,32 @@ def update_plan(name, max_domains, max_databases, max_nextjs, max_mongodb=0, max
         return False, "Plan does not exist."
     
     cursor.execute(
-        "UPDATE plans SET max_domains = ?, max_databases = ?, max_nextjs = ?, max_mongodb = ?, max_docker = ? WHERE name = ?",
-        (int(max_domains), int(max_databases), int(max_nextjs), int(max_mongodb), int(max_docker), name)
+        """
+        UPDATE plans SET
+            max_domains = ?, max_databases = ?, max_nextjs = ?, max_mongodb = ?, max_docker = ?,
+            cpu_quota_percent = ?, memory_max_mb = ?, tasks_max = ?, io_weight = ?
+        WHERE name = ?
+        """,
+        (
+            int(max_domains), int(max_databases), int(max_nextjs),
+            int(max_mongodb), int(max_docker),
+            max(10, int(cpu_quota_percent)), max(128, int(memory_max_mb)),
+            max(16, int(tasks_max)), max(10, min(10000, int(io_weight))),
+            name,
+        )
     )
+    cursor.execute("SELECT username FROM users WHERE plan_name = ?", (name,))
+    plan_users = [r['username'] for r in cursor.fetchall()]
     conn.commit()
     conn.close()
+
+    try:
+        import isolation_mgr
+        for uname in plan_users:
+            if isolation_mgr.is_user_isolated(uname):
+                isolation_mgr.apply_user_cgroups(uname)
+    except Exception:
+        pass
     return True, "Plan updated successfully."
 
 # Users Management
@@ -224,12 +313,17 @@ def get_user_plan_limits(username):
     row = cursor.fetchone()
     conn.close()
     if row:
+        keys = row.keys()
         return {
             "max_domains": row['max_domains'],
             "max_databases": row['max_databases'],
             "max_mongodb": row['max_mongodb'],
             "max_nextjs": row['max_nextjs'],
-            "max_docker": row['max_docker']
+            "max_docker": row['max_docker'],
+            "cpu_quota_percent": row['cpu_quota_percent'] if 'cpu_quota_percent' in keys and row['cpu_quota_percent'] is not None else 100,
+            "memory_max_mb": row['memory_max_mb'] if 'memory_max_mb' in keys and row['memory_max_mb'] is not None else 1024,
+            "tasks_max": row['tasks_max'] if 'tasks_max' in keys and row['tasks_max'] is not None else 128,
+            "io_weight": row['io_weight'] if 'io_weight' in keys and row['io_weight'] is not None else 100,
         }
     return None
 
@@ -367,6 +461,12 @@ def update_user_plan(username, new_plan_name):
     cursor.execute("UPDATE users SET plan_name = ? WHERE username = ?", (new_plan_name, username))
     conn.commit()
     conn.close()
+    try:
+        import isolation_mgr
+        if isolation_mgr.is_user_isolated(username):
+            isolation_mgr.apply_user_cgroups(username)
+    except Exception:
+        pass
     return True, f"Plan updated successfully for {username}."
 
 

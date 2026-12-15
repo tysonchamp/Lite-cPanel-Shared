@@ -957,7 +957,13 @@ def cleanup_user_system_resources(username, main_domain=None, resources=None):
         logging.exception("MongoDB cleanup failed for user %s", username)
         report["warnings"].append(f"MongoDB cleanup error: {exc}")
 
-    # 6. Remove user crontab & terminate running user OS processes before FTP/userdel
+    # 6. Remove user isolation units/configs, crontab & terminate running user OS processes
+    try:
+        import isolation_mgr
+        isolation_mgr.cleanup_user_isolation(username)
+    except Exception as exc:
+        logging.exception("Isolation cleanup failed for user %s", username)
+        report["warnings"].append(f"Isolation cleanup error: {exc}")
     _remove_user_crontab(username, report["warnings"])
     _kill_user_processes(username, report["warnings"])
 

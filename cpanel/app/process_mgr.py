@@ -81,9 +81,10 @@ def start_nextjs_app(app_path, app_name, port):
     except subprocess.CalledProcessError as e:
         return False, f"Failed to start app: {e.stderr.strip()}"
 
-def run_npm_command(app_path, command):
+def run_npm_command(app_path, command, username=None):
     """
     Runs an npm command (install or build) in the specified directory.
+    Drops privileges to `username` when provided so untrusted npm scripts never run as root.
     """
     if command not in ['install', 'run build']:
         return False, "Invalid npm command."
@@ -92,9 +93,28 @@ def run_npm_command(app_path, command):
         return False, f"Path does not exist: {app_path}"
     
     try:
-        # We use a longer timeout for builds
-        cmd = ['npm'] + command.split()
-        result = subprocess.run(cmd, cwd=app_path, capture_output=True, text=True, check=True)
+        env = os.environ.copy()
+        run_kwargs = {}
+        npm_bin = 'npm'
+
+        if username:
+            import pwd
+            import isolation_mgr
+            ok_node, node_bin = isolation_mgr.ensure_system_node_runtime()
+            if ok_node and node_bin:
+                node_dir = os.path.dirname(node_bin)
+                env['PATH'] = f"{node_dir}:/usr/local/bin:/usr/bin:/bin"
+                candidate_npm = os.path.join(node_dir, 'npm')
+                if os.path.exists(candidate_npm):
+                    npm_bin = candidate_npm
+            pw = pwd.getpwnam(username)
+            env['HOME'] = f"/home/{username}"
+            if os.geteuid() == 0:
+                run_kwargs['user'] = pw.pw_uid
+                run_kwargs['group'] = pw.pw_gid
+
+        cmd = [npm_bin] + command.split()
+        result = subprocess.run(cmd, cwd=app_path, capture_output=True, text=True, check=True, env=env, **run_kwargs)
         return True, f"npm {command} completed successfully."
     except subprocess.CalledProcessError as e:
         return False, f"npm {command} failed: {e.stderr.strip() or e.stdout.strip()}"

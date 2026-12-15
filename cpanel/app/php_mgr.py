@@ -521,6 +521,28 @@ def set_domain_php_version(domain, version, role='admin', username=None):
     elif target_ver and target_ver in installed and installed[target_ver]['has_fpm']:
         socket_path = installed[target_ver]['socket_path']
 
+    # Route isolated users' domains to their sandboxed per-user PHP-FPM socket
+    try:
+        from hosting_mgr import get_owner_of_resource, get_users
+        import isolation_mgr
+        owner = get_owner_of_resource('domains', domain)
+        if not owner:
+            for uname, udata in get_users().items():
+                if domain == udata.get('main_domain') or domain in (udata.get('domains') or []):
+                    owner = uname
+                    break
+        if owner and target_ver and isolation_mgr.is_user_isolated(owner):
+            rec = isolation_mgr.get_user_isolation_record(owner)
+            ok_iso, iso_sock = isolation_mgr.provision_user_php_fpm(
+                owner, target_ver, strict_php=bool(rec.get('strict_php'))
+            )
+            if ok_iso:
+                socket_path = iso_sock
+            else:
+                return False, iso_sock
+    except Exception:
+        pass
+
     backups = {}
     apache_touched = False
     nginx_touched = False

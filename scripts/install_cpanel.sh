@@ -17,7 +17,7 @@ apt-get install -y libwww-perl liblwp-protocol-https-perl libgd-graph-perl libcr
 apt-get install -y zip unzip curl gnupg ca-certificates lsb-release
 apt-get install -y python3-venv python3-pip libmysqlclient-dev pkg-config \
     pure-ftpd libwww-perl sendmail iptables wget tar goaccess \
-    bind9 bind9utils dnsutils
+    bind9 bind9utils dnsutils acl apparmor-utils
 
 # Configure Sury PHP repository for Multi-PHP Manager (IPv4-first over HTTPS)
 # Also pin unversioned Sury/Ondrej PHP metapackages (-1) so apt upgrade / version installs

@@ -166,6 +166,17 @@ def add_virtual_host(domain, role='admin', username=None, is_main=False):
                 import logging
                 logging.warning("DNS auto-zone hook failed for %s: %s", domain, exc)
 
+            if role == 'user' and username:
+                try:
+                    import isolation_mgr
+                    if isolation_mgr.is_user_isolated(username):
+                        isolation_mgr.prepare_user_filesystem(username)
+                        from php_mgr import set_domain_php_version
+                        set_domain_php_version(domain, 'inherit', role='user', username=username)
+                except Exception as exc:
+                    import logging
+                    logging.warning("Isolation hook failed for %s (%s): %s", domain, username, exc)
+
             return True, "Virtual host created successfully."
         except subprocess.CalledProcessError as e:
             err_msg = e.stderr.strip() if e.stderr else e.stdout.strip()

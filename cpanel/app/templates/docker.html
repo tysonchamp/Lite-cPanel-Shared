@@ -4,15 +4,18 @@
 
 {% block content %}
 <ul class="nav nav-tabs mb-4" id="dockerTabs" role="tablist">
+  {% if session.get('role') == 'admin' %}
   <li class="nav-item" role="presentation">
     <button class="nav-link active fw-bold" id="containers-tab" data-bs-toggle="tab" data-bs-target="#containers" type="button" role="tab" aria-controls="containers" aria-selected="true"><i class="fas fa-box me-2"></i> Containers</button>
   </li>
+  {% endif %}
   <li class="nav-item" role="presentation">
-    <button class="nav-link fw-bold" id="domains-tab" data-bs-toggle="tab" data-bs-target="#domains" type="button" role="tab" aria-controls="domains" aria-selected="false"><i class="fas fa-globe me-2"></i> Domain Proxies</button>
+    <button class="nav-link {% if session.get('role') != 'admin' %}active {% endif %}fw-bold" id="domains-tab" data-bs-toggle="tab" data-bs-target="#domains" type="button" role="tab" aria-controls="domains" aria-selected="{{ 'false' if session.get('role') == 'admin' else 'true' }}"><i class="fas fa-globe me-2"></i> Domain Proxies</button>
   </li>
 </ul>
 
 <div class="tab-content" id="dockerTabsContent">
+  {% if session.get('role') == 'admin' %}
   <!-- Containers Tab -->
   <div class="tab-pane fade show active" id="containers" role="tabpanel" aria-labelledby="containers-tab">
     
@@ -119,9 +122,10 @@
         </div>
     </div>
   </div>
+  {% endif %}
 
   <!-- Domain Proxies Tab -->
-  <div class="tab-pane fade" id="domains" role="tabpanel" aria-labelledby="domains-tab">
+  <div class="tab-pane fade {% if session.get('role') != 'admin' %}show active{% endif %}" id="domains" role="tabpanel" aria-labelledby="domains-tab">
     
     <div class="row mb-4">
         <div class="col-12">
@@ -233,6 +237,7 @@
                                                 {% endif %}
                                             </form>
                                             
+                                            {% if session.get('role') == 'admin' %}
                                             <!-- Compose Up Action -->
                                             <form method="POST" action="{{ url_for('docker.docker_route') }}" class="mb-0">
                                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -240,6 +245,7 @@
                                                 <input type="hidden" name="domain" value="{{ app.domain }}">
                                                 <button type="submit" class="btn btn-sm btn-outline-success" title="Build & Run (Compose)"><i class="fas fa-magic"></i></button>
                                             </form>
+                                            {% endif %}
                                             
                                             <!-- Delete Action -->
                                             <form method="POST" action="{{ url_for('docker.docker_route') }}" class="mb-0" onsubmit="return confirm('Are you sure you want to delete this Docker proxy configuration?');">

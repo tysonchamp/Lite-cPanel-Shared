@@ -278,10 +278,24 @@ def create_ftp_user(username, password, directory):
             if directory.startswith('/var/www'):
                 subprocess.run(['chown', '-R', 'www-data:www-data', directory], check=True)
 
+        # Resolve isolated UID/GID when directory is inside /home/<username>/...
+        ftp_uid = '33'
+        ftp_gid = '33'
+        abs_dir = os.path.abspath(directory)
+        parts = abs_dir.split(os.sep)
+        if len(parts) >= 3 and parts[1] == 'home':
+            owner_name = parts[2]
+            try:
+                pw = pwd.getpwnam(owner_name)
+                if pw.pw_uid >= 1000:
+                    ftp_uid = str(pw.pw_uid)
+                    ftp_gid = str(pw.pw_gid)
+            except KeyError:
+                pass
+
         # 1. Create Virtual User and commit to database directly with -m
-        # Using numeric UIDs (33 for www-data) for better compatibility
         res = run_system_command(
-            ['pure-pw', 'useradd', username, '-u', '33', '-g', '33', '-d', directory, '-m'],
+            ['pure-pw', 'useradd', username, '-u', ftp_uid, '-g', ftp_gid, '-d', directory, '-m'],
             input_str=f"{password}\n{password}\n"
         )
 

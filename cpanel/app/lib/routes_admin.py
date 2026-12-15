@@ -11,6 +11,7 @@ from ftp_mgr import (
     create_ftp_user, toggle_ftp_user_status, check_pureftpd_installed,
     change_ftp_password, pure_ftp_user_exists,
 )
+import isolation_mgr
 
 admin_bp = Blueprint('admin', __name__)
 
@@ -27,10 +28,18 @@ def admin_plans():
             max_nextjs = request.form.get('max_nextjs', 0)
             max_mongodb = request.form.get('max_mongodb', 0)
             max_docker = request.form.get('max_docker', 0)
+            cpu_quota = request.form.get('cpu_quota_percent', 100)
+            memory_mb = request.form.get('memory_max_mb', 1024)
+            tasks_max = request.form.get('tasks_max', 128)
+            io_weight = request.form.get('io_weight', 100)
             if not name:
                 flash('Plan name is required.', 'danger')
             else:
-                ok, msg = add_plan(name, max_domains, max_databases, max_nextjs, max_mongodb, max_docker)
+                ok, msg = add_plan(
+                    name, max_domains, max_databases, max_nextjs, max_mongodb, max_docker,
+                    cpu_quota_percent=cpu_quota, memory_max_mb=memory_mb,
+                    tasks_max=tasks_max, io_weight=io_weight,
+                )
                 flash(msg, 'success' if ok else 'danger')
         elif action == 'edit':
             name = request.form.get('name')
@@ -39,10 +48,18 @@ def admin_plans():
             max_nextjs = request.form.get('max_nextjs', 0)
             max_mongodb = request.form.get('max_mongodb', 0)
             max_docker = request.form.get('max_docker', 0)
+            cpu_quota = request.form.get('cpu_quota_percent', 100)
+            memory_mb = request.form.get('memory_max_mb', 1024)
+            tasks_max = request.form.get('tasks_max', 128)
+            io_weight = request.form.get('io_weight', 100)
             if not name:
                 flash('Plan name is required.', 'danger')
             else:
-                ok, msg = update_plan(name, max_domains, max_databases, max_nextjs, max_mongodb, max_docker)
+                ok, msg = update_plan(
+                    name, max_domains, max_databases, max_nextjs, max_mongodb, max_docker,
+                    cpu_quota_percent=cpu_quota, memory_max_mb=memory_mb,
+                    tasks_max=tasks_max, io_weight=io_weight,
+                )
                 flash(msg, 'success' if ok else 'danger')
         elif action == 'delete':
             name = request.form.get('name')
@@ -85,6 +102,15 @@ def admin_users():
                                 flash(f"FTP account '{username}' auto-created and enabled.", 'success')
                             else:
                                 flash(f"Failed to auto-create FTP account: {ftp_msg}", 'warning')
+
+                        # Auto-isolate new user when global setting is enabled
+                        iso_settings = isolation_mgr.get_isolation_settings()
+                        if iso_settings.get('auto_isolate_new_users'):
+                            iso_ok, iso_msg = isolation_mgr.migrate_user_isolation(
+                                username,
+                                strict_php=bool(iso_settings.get('default_strict_php')),
+                            )
+                            flash(iso_msg, 'success' if iso_ok else 'warning')
                 else:
                     flash(msg, 'danger')
         elif action == 'edit_plan':
@@ -120,3 +146,39 @@ def admin_users():
         plans=get_plans(),
         ftp_installed=check_pureftpd_installed(),
     )
+
+
+@admin_bp.route('/admin/isolation', methods=['GET', 'POST'])
+@login_required
+@admin_required
+def admin_isolation():
+    if request.method == 'POST':
+        action = request.form.get('action')
+        if action == 'apply_host_hardening':
+            ok, msg = isolation_mgr.apply_host_hardening()
+            flash(msg, 'success' if ok else 'warning')
+        elif action == 'save_settings':
+            auto_iso = request.form.get('auto_isolate_new_users') == '1'
+            strict_php = request.form.get('default_strict_php') == '1'
+            ok, msg = isolation_mgr.save_isolation_settings(
+                auto_isolate_new_users=auto_iso,
+                default_strict_php=strict_php,
+            )
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'isolate_user':
+            username = (request.form.get('username') or '').strip()
+            strict_php = request.form.get('strict_php') == '1'
+            ok, msg = isolation_mgr.migrate_user_isolation(username, strict_php=strict_php)
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'revert_user':
+            username = (request.form.get('username') or '').strip()
+            ok, msg = isolation_mgr.revert_user_isolation(username)
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'isolate_all':
+            strict_php = request.form.get('strict_php') == '1'
+            ok, msg = isolation_mgr.migrate_all_users_isolation(strict_php=strict_php)
+            flash(msg, 'success' if ok else 'warning')
+        return redirect(url_for('admin.admin_isolation'))
+
+    overview = isolation_mgr.get_isolation_overview()
+    return render_template('admin_isolation.html', overview=overview)

@@ -35,6 +35,24 @@
                         <label class="form-label text-muted small fw-bold">Max Docker Proxies</label>
                         <input type="number" name="max_docker" class="form-control" required value="0" min="0">
                     </div>
+                    <div class="row g-2 mb-3">
+                        <div class="col-6">
+                            <label class="form-label text-muted small fw-bold">CPU Quota (%)</label>
+                            <input type="number" name="cpu_quota_percent" class="form-control" required value="100" min="10">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label text-muted small fw-bold">RAM Cap (MB)</label>
+                            <input type="number" name="memory_max_mb" class="form-control" required value="1024" min="128">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label text-muted small fw-bold">Max PIDs / Tasks</label>
+                            <input type="number" name="tasks_max" class="form-control" required value="128" min="16">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label text-muted small fw-bold">I/O Weight</label>
+                            <input type="number" name="io_weight" class="form-control" required value="100" min="10" max="10000">
+                        </div>
+                    </div>
                     <button type="submit" class="btn btn-primary w-100">Create Plan</button>
                 </form>
             </div>
@@ -54,6 +72,7 @@
                                 <th class="border-0 text-muted small text-center">MongoDB</th>
                                 <th class="border-0 text-muted small text-center">Next.js</th>
                                 <th class="border-0 text-muted small text-center">Docker</th>
+                                <th class="border-0 text-muted small text-center">CPU / RAM / PIDs</th>
                                 <th class="border-0 text-muted small text-end pe-4">Actions</th>
                             </tr>
                         </thead>
@@ -66,6 +85,7 @@
                                 <td class="text-center">{{ details.max_mongodb }}</td>
                                 <td class="text-center">{{ details.max_nextjs }}</td>
                                 <td class="text-center">{{ details.max_docker }}</td>
+                                <td class="text-center small font-monospace">{{ details.cpu_quota_percent }}% / {{ details.memory_max_mb }}MB / {{ details.tasks_max }}</td>
                                 <td class="text-end pe-4">
                                     <button class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#editPlanModal-{{ loop.index }}"><i class="fas fa-edit"></i></button>
                                     <form action="{{ url_for('admin.admin_plans') }}" method="POST" class="d-inline">
@@ -108,6 +128,24 @@
                                                             <label class="form-label text-muted small fw-bold">Max Docker Proxies</label>
                                                             <input type="number" name="max_docker" class="form-control" required value="{{ details.max_docker }}" min="0">
                                                         </div>
+                                                        <div class="row g-2 mb-3">
+                                                            <div class="col-6">
+                                                                <label class="form-label text-muted small fw-bold">CPU Quota (%)</label>
+                                                                <input type="number" name="cpu_quota_percent" class="form-control" required value="{{ details.cpu_quota_percent }}" min="10">
+                                                            </div>
+                                                            <div class="col-6">
+                                                                <label class="form-label text-muted small fw-bold">RAM Cap (MB)</label>
+                                                                <input type="number" name="memory_max_mb" class="form-control" required value="{{ details.memory_max_mb }}" min="128">
+                                                            </div>
+                                                            <div class="col-6">
+                                                                <label class="form-label text-muted small fw-bold">Max PIDs / Tasks</label>
+                                                                <input type="number" name="tasks_max" class="form-control" required value="{{ details.tasks_max }}" min="16">
+                                                            </div>
+                                                            <div class="col-6">
+                                                                <label class="form-label text-muted small fw-bold">I/O Weight</label>
+                                                                <input type="number" name="io_weight" class="form-control" required value="{{ details.io_weight }}" min="10" max="10000">
+                                                            </div>
+                                                        </div>
                                                         <button type="submit" class="btn btn-primary w-100">Save Changes</button>
                                                     </form>
                                                 </div>
@@ -118,7 +156,7 @@
                             </tr>
                             {% else %}
                             <tr>
-                                <td colspan="6" class="text-center py-4 text-muted">No plans found. Create one to get started.</td>
+                                <td colspan="8" class="text-center py-4 text-muted">No plans found. Create one to get started.</td>
                             </tr>
                             {% endfor %}
                         </tbody>

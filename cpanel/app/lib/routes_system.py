@@ -19,6 +19,7 @@ system_bp = Blueprint('system', __name__)
 
 @system_bp.route('/terminal')
 @login_required
+@admin_required
 def terminal():
     return render_template('terminal.html')
 
