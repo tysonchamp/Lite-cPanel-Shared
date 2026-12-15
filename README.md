@@ -42,12 +42,19 @@ It bundles a full automated LAMP/LEMP stack installer alongside a browser-based 
 - One-click **Restart** button for each service directly from the dashboard (Admin only)
 - **Scoped Analytics & Visibility** — regular shared users see traffic and resources restricted to their own domains
 
-### 👥 Multi-User & Hosting Plans
-- **Role-Based Access Control** — Isolate shared hosting users from the `root`/Admin account; server-wide installers and sensitive controls (Multi-PHP management, PM2 install, MongoDB/Mongo Express setup & credentials, ModSecurity, Firewall, Backups, Terminal, Settings) are strictly Admin-only
-- **Hosting Plans** — Create and edit custom plans with SQLite-backed resource limits (`max_domains`, `max_databases`, `max_mongodb`, `max_nextjs`, `max_docker`)
+### 👥 Multi-User, Hosting Plans & Password Management
+- **Role-Based Access Control** — Isolate shared hosting users from the `root`/Admin account; server-wide installers and sensitive controls (Multi-PHP management, PM2 install, MongoDB/Mongo Express setup & credentials, ModSecurity, Firewall, Backups, Terminal, Settings, Host Docker controls) are strictly Admin-only
+- **Hosting Plans & `cgroups v2` Limits** — Create and edit custom plans with SQLite-backed resource quotas (`max_domains`, `max_databases`, `max_mongodb`, `max_nextjs`, `max_docker`) and `systemd` `cgroups v2` limits (`cpu_quota_percent`, `memory_max_mb`, `tasks_max`, `io_weight`)
 - **Automated Account Provisioning** — Automatically sets up the user's primary `main_domain` Apache/Nginx virtual host, `/home/<user>/public_html` web root, and a corresponding jailed SFTP/FTP account
-- **Complete System Cleanup on Deletion** — Deleting a user removes SQLite records alongside all system artifacts: PM2 processes, Docker Compose stacks/containers/volumes/images, Apache/Nginx vhosts, SSL certificates, domain logs, MySQL/MariaDB databases & users, MongoDB databases & users, FTP/SFTP virtual accounts & jail symlinks, crontab, running user OS processes, Linux user/group, and `/home/<user>`
+- **Self-Service & Admin Password Management** — Dedicated **Change Password** page (`/account/password`) and header modal for both shared users and `root` (plus a **Root Account Password** card in Settings and per-user **Reset Password** modal in Manage Users with optional FTP/SFTP sync)
+- **Built-in Password Generator** — One-click strong password generator (`window.crypto.getRandomValues`), show/hide visibility toggle, and clipboard copy buttons across Manage Users, FTP Accounts, MySQL Databases, MongoDB, and Account Password forms
+- **Complete System Cleanup on Deletion** — Deleting a user removes SQLite records alongside all system artifacts: PM2 processes, isolated PHP-FPM/Next.js/cron `systemd` units & `cgroups` slices, Docker Compose stacks/containers/volumes/images, Apache/Nginx vhosts, SSL certificates, domain logs, MySQL/MariaDB databases & users, MongoDB databases & users, FTP/SFTP virtual accounts & jail symlinks, crontab, running user OS processes, Linux user/group, and `/home/<user>`
 - **Resource Enforcement** — Automatically tracks and prevents users from exceeding their allocated plan limits
+
+### 🔐 User Account & Process Isolation *(Admin Managed)*
+- **Kernel & Host Hardening (`/admin/isolation`)** — Configures `/etc/sysctl.d/99-lite-cpanel-hardening.conf` (symlink/hardlink protection, `ptrace_scope=2`, `unprivileged_bpf_disabled=1`, `apparmor_restrict_unprivileged_userns=1`), `/proc` `hidepid=2` (`procview` group), AppArmor MAC profiles (`lite-cpanel-user-php`, `lite-cpanel-user-node`), and shared Node.js runtime exposure outside `/root/.nvm`
+- **Sandboxed Per-User Runtimes** — Runs isolated users' PHP-FPM pools, Next.js applications, and cron jobs in dedicated `systemd` units (`User={username}`, `ProtectSystem=strict`, `ProtectHome=tmpfs`, `PrivateTmp=yes`, `PrivateDevices=yes`, `ProtectProc=invisible`, `NoNewPrivileges=yes`, empty `CapabilityBoundingSet=`, `RestrictSUIDSGID=yes`, `Slice=user-{uid}.slice`)
+- **Canary-First Live Server Migration & 1-Click Rollback** — Pre-flight read-only readiness audit, per-user vhost snapshot backups, atomic `apache2ctl configtest` / `nginx -t` cutover, Pure-FTPd UID remapping, sequential bulk migration, optional `auto_isolate_new_users` policy, and instant 1-click **Revert** to legacy configs
 
 ### 🌐 Domain & SSL Manager
 - **Virtual Host Provisioning & Deletion** — Add and delete Apache/Nginx virtual hosts with one click (shared users can manage their own addon domains; `root` can manage server-wide and addon domains)
@@ -79,9 +86,9 @@ It bundles a full automated LAMP/LEMP stack installer alongside a browser-based 
 - One-click **phpMyAdmin login** via secure single-sign-on token bridge
 
 ### 📁 FTP Manager
-- Create and delete Pure-FTPd virtual FTP users
-- Change FTP user passwords
-- Bind FTP users to specific web root directories with path traversal prevention
+- Create and delete Pure-FTPd virtual FTP users (mapped to the user's own UID/GID inside `/home/<user>/...`)
+- Change FTP user passwords with built-in strong password generator, visibility toggle, and copy button
+- Bind FTP users to specific web root directories with path traversal prevention and SFTP Chroot jail support
 
 ### 🍃 MongoDB Manager
 - **One-click installer** (Admin only) — installs MongoDB 8.x directly from the official repository
@@ -91,13 +98,13 @@ It bundles a full automated LAMP/LEMP stack installer alongside a browser-based 
 - **Mongo Express** (Admin-only setup & credential access) — install, start, restart, and access the web-based MongoDB admin UI (`/mongo-express/`) with auto-generated credentials and Apache reverse proxy
 
 ### 📂 File Manager
-- Browse the full server filesystem from the browser with breadcrumb navigation
-- Upload files (multiple at once) and download any file
-- Create folders, rename and delete files/folders
-- Edit text files, configs, and code directly in-browser with a full-height editor
-- **Compress** — select multiple files/folders and archive them as `.zip`, `.tar.gz`, `.tar.bz2`, or `.tar.xz`
-- **Extract** — decompress any archive (`.zip`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar`, `.gz`, `.bz2`, `.xz`) in one click
-- Path traversal and forbidden directory protection (`/proc`, `/sys`, `/dev`, etc.)
+- Browse the server filesystem (admin `/` or user-jailed `/home/<user>`) with home-scoped breadcrumbs and live **Owner : Group** display
+- **Professional Code Editor (Ace Editor)** — Syntax highlighting for PHP, JS/TS/JSX/TSX, Python, HTML/Blade, CSS/SCSS, JSON, YAML, SQL, Bash/`.env`, Nginx, Apache/`.htaccess`, INI/Conf, XML/SVG, Markdown, and Dockerfile, with dark/light themes, font size, word wrap, Find & Replace (`Ctrl+F`/`Ctrl+H`), fullscreen toggle, `Ctrl+S` save shortcut, and `<textarea>` fallback
+- **Content-Based Text Detection** — Detects text vs. binary files by inspecting file contents (allowing extensionless configs, `.env*`, domain vhost files, and BIND `.db` zone files while blocking binary blobs)
+- **Copy, Move & Bulk Delete** — Single-item and multi-select **Copy** and **Move** with an interactive destination folder browser, overwrite toggle, and recursion guards, plus **Bulk Delete**
+- **Self-Service Permissions & Ownership Fixer** — Path-aware auto-ownership on uploads/extractions/copies inside `/home/<user>/...`; shared users can fix permissions (`755/644`, `770/660`, `700/600`, or custom 3-digit octal) with automatic account ownership detection (no user/group prompt), while admins can also specify target user/group
+- **Upload, Download, Compress & Extract** — Multi-file AJAX upload with progress bar, single-file download, archive creation (`.zip`, `.tar.gz`, `.tar.bz2`, `.tar.xz`), and safe Zip-Slip/Tar-Slip validated extraction
+- **Path & Symlink Security** — `os.path.commonpath` boundary checks preventing username prefix collisions, safe symlink unlinking on delete, and forbidden system directory protection (`/proc`, `/sys`, `/dev`, `/run`, `/boot`)
 
 ### 🛡️ Firewall (CSF)
 - Start, Stop, and Restart ConfigServer Security & Firewall (CSF)
@@ -126,19 +133,18 @@ It bundles a full automated LAMP/LEMP stack installer alongside a browser-based 
 - **Plan Limit Enforcement & SSL** — Enforces shared hosting plan `max_nextjs` quotas and supports Let's Encrypt SSL generation/renewal for proxy domains
 - **Clean App Deletion** — Stops and deletes matching PM2 processes, removes Nginx/Apache proxies, SSL certs, and logs, releases allocated ports, and removes the app directory (safely preserving `public_html` when attached to a user's `main_domain`)
 
-### ⚡ Process Manager (PM2)
-- **Live PM2 Process Table** — Real-time monitoring of managed PM2 processes via `pm2 jlist`, displaying status (`Online` / `Stopped`), PID/PM ID, CPU %, memory usage, and uptime
-- **Process Lifecycle Controls** — One-click `Start`, `Stop`, `Restart`, and `Delete` per PM2 process
-- **One-Click Build & Launch** — Quick-add dropdown synced with configured Next.js proxies, built-in `NPM Install` and `NPM Build` actions, and launch support for both `ecosystem.config.js` and `package.json` (`npm start -- -p PORT`)
-- **Boot Resurrection & NVM Awareness** — Automatically saves PM2 process lists (`pm2 save`), runs `pm2 resurrect` on panel startup, and auto-detects Node.js installations under NVM
-- **Live Logs Modal** — Inspect stdout/stderr logs (`pm2 logs --nostream`) directly in-browser for rapid debugging
-- **Role-Gated Setup & Cleanup** — Restricts global PM2 setup actions to Admin (`root`) users and cleanly removes tenant PM2 processes upon Next.js app or user deletion
+### ⚡ Process Manager (PM2 & Sandboxed Next.js)
+- **Live Process Table** — Real-time monitoring of managed PM2 and isolated `systemd` Next.js services, displaying status (`Online` / `Stopped`), PID/Port, CPU %, memory usage, and uptime, strictly scoped by domain ownership for shared users
+- **Process Lifecycle Controls** — One-click `Start`, `Stop`, `Restart`, and `Delete` per application
+- **One-Click Build & Launch** — Quick-add dropdown synced with configured Next.js proxies, unprivileged per-user `NPM Install` and `NPM Build` execution, and launch support for `systemd` isolated units, `ecosystem.config.js`, and `package.json`
+- **Boot Resurrection & System Node.js Awareness** — Automatically saves PM2 process lists (`pm2 save`), runs `pm2 resurrect` on panel startup, and exposes Node.js outside `/root/.nvm` for isolated users
+- **Live Logs Modal** — Inspect stdout/stderr logs (`pm2 logs` or `journalctl`) directly in-browser for rapid debugging
+- **Role-Gated Setup & Cleanup** — Restricts global PM2 setup actions to Admin (`root`) users and cleanly removes tenant processes upon Next.js app or user deletion
 
 ### 🐳 Docker Manager
-- **Container & Compose Control** — List, start, stop, restart, remove, launch custom Docker containers, and execute `docker compose` workflows
-- **Docker Domain Proxy** — Map any domain to a Docker container seamlessly with Nginx/Apache reverse proxies
-- **Automatic Port Allocation** — Automatically assigns available ports (`9000+`) to prevent conflicts and ensure tracking
-- **Secure Isolation** — Integrated tightly with hosting plan limits and tenant cleanup
+- **Container & Compose Control *(Admin only)*** — List, start, stop, restart, remove, launch custom Docker containers, and execute `docker compose` workflows
+- **Docker Domain Proxy** — Map domains to backend ports (`9000+`) with Nginx/Apache reverse proxies and SSL management (with plan quota enforcement for shared users)
+- **Secure Isolation** — Prevents shared users from accessing host Docker daemon controls while preserving domain proxy management
 
 ### 📊 Web Traffic Analytics (GoAccess)
 - **Real-time Monitoring** — Integrated GoAccess engine for live parsing of Nginx and Apache access logs
@@ -146,16 +152,16 @@ It bundles a full automated LAMP/LEMP stack installer alongside a browser-based 
 - **Deep-Dive Reports** — One-click generation of full interactive HTML reports for every domain
 - **Automated Log Mapping** — Automatically detects log locations for proxy domains and Next.js applications
 
-### 💻 Web-based Terminal
-- Fully interactive root shell directly in the browser (via xterm.js)
+### 💻 Web-based Terminal *(Admin only)*
+- Fully interactive root shell directly in the browser (via xterm.js) strictly gated to Admin users on both `/terminal` and `/terminal/ws`
 - Real-time bi-directional communication over WebSockets (flask-sock)
 - **Slick Modern UI** — Custom minimalist scrollbars and improved terminal container styling
 - Automatic terminal resizing and window management
 - Run interactive console tools like `nano`, `htop`, or `top` natively
 
 ### 🕒 Cron Job Manager
-- View, add, and delete scheduled tasks directly from the UI
-- **Per-User Isolation** — Regular users only see and manage their own cron jobs (`crontab -u`)
+- View, add, and delete scheduled tasks directly from the UI with schedule/command injection validation
+- **Sandboxed Per-User Cron Isolation** — Isolated shared users run cron jobs via sandboxed per-job `systemd` timers/services (`ProtectHome=tmpfs`, `ProtectSystem=strict`, `NoNewPrivileges=yes`, `ProtectProc=invisible`, `cgroups v2` limits, output logged to `~/tmp/cron.log`), while non-isolated users remain scoped to `crontab -u`
 - Beginner-friendly dropdown scheduler (Minute, Hour, Day, Month, Weekday)
 - **1-Click Let's Encrypt auto-renewal setup** (Admin only)
 - Safely parses and preserves existing cron comments and advanced macros
@@ -169,8 +175,10 @@ It bundles a full automated LAMP/LEMP stack installer alongside a browser-based 
 ### 🔄 Panel Updater
 - Built-in updater to seamlessly pull the latest features and bug fixes via Git directly from the UI
 
-### ⚙️ Settings
-- Edit core system configuration files (Apache, Nginx, MariaDB, PHP, FTP) directly in-browser with auto-reload on save
+### ⚙️ Settings *(Admin only)*
+- Edit core system configuration files (Apache, Nginx, MariaDB, PHP, FTP, BIND9) directly in-browser with auto-reload on save
+- **Root Account Password** — Dedicated card to update the Linux `root` password with current password verification and strong password generation
+- **Hostname & Panel HTTPS** — Update system hostname and provision Let's Encrypt HTTPS for the panel
 - **System Log Viewer** — tabbed viewer for Apache Error/Access, Nginx Error/Access, Syslog, and MySQL Error logs with auto-scroll and one-click refresh
 
 ### 🔐 Security
@@ -183,7 +191,8 @@ It bundles a full automated LAMP/LEMP stack installer alongside a browser-based 
 - **Session-based login** with configurable secret key
 - **phpMyAdmin SSO** via secure time-limited token files
 - **Credential-free panel** — database passwords for web apps are managed securely, never stored in plaintext shared files
-- **File Manager path boundary enforcement** — all operations validated against forbidden system paths
+- **File Manager path boundary & archive safety** — `os.path.commonpath` prefix-collision checks, safe symlink handling, Zip-Slip/Tar-Slip validation, and content-based binary detection
+- **Account & Kernel Isolation** — `sysctl` hardening, `/proc` `hidepid=2`, AppArmor MAC profiles, `NoNewPrivileges=yes`, `ProtectHome=tmpfs` namespaces, `cgroups v2` plan limits, and admin-locked terminal/Docker daemon controls
 
 ---
 
@@ -285,7 +294,7 @@ Lite-cPanel-Shared/
 ├── install.sh                  # Main orchestrator installer (Hybrid stack + panel)
 ├── RELEASE-NOTE.md             # Chronological release notes and changelog
 ├── PROJECT_GUIDELINES.md       # Security & coding standards
-├── dns_management_study.md     # DNS management architecture study
+├── user_isolation_study.md     # User account, process & kernel isolation architecture study
 ├── scripts/
 │   ├── install_cpanel.sh       # Panel dependencies, Sury PHP repo & pins, BIND9 DNS & systemd setup
 │   ├── web-stack-installer.sh  # Automated LAMP/LEMP/Hybrid stack & vhost installer
@@ -297,7 +306,8 @@ Lite-cPanel-Shared/
 │   └── app/
 │       ├── cpanel.py           # Flask application, WebSocket terminal & blueprint registry
 │       ├── auth.py             # PAM authentication & RBAC decorators
-│       ├── hosting_mgr.py      # SQLite hosting plans, tenant accounts, quotas & port allocators
+│       ├── hosting_mgr.py      # SQLite hosting plans, cgroups quotas, tenant accounts & port allocators
+│       ├── isolation_mgr.py    # Kernel hardening, AppArmor, sandboxed PHP-FPM/Next.js/cron & canary migration
 │       ├── user_cleanup_mgr.py # Ordered system resource cleanup (PM2, Docker, vhosts, SSL, DNS, DBs, FTP, Linux user)
 │       ├── domains_mgr.py      # Virtual host discovery, provisioning & safe deletion
 │       ├── dns_mgr.py          # BIND9 authoritative DNS server, root nameservers & per-tenant zone CRUD
@@ -307,7 +317,7 @@ Lite-cPanel-Shared/
 │       ├── process_mgr.py      # PM2 process & NVM environment management
 │       ├── database_mgr.py     # MySQL/MariaDB database & user management
 │       ├── mongodb_mgr.py      # MongoDB & Mongo Express management
-│       ├── filemanager_mgr.py  # File Manager (browse, edit, upload, compress, extract)
+│       ├── filemanager_mgr.py  # File Manager (browse, edit, copy, move, bulk delete, chmod/chown, upload, compress, extract)
 │       ├── ftp_mgr.py          # Pure-FTPd virtual users & symlinked SFTP chroot jails
 │       ├── wordpress_mgr.py    # WordPress installer & uninstaller
 │       ├── csf_mgr.py          # CSF Firewall management
@@ -339,6 +349,7 @@ Lite-cPanel-Shared/
 │       └── templates/          # Jinja2 HTML templates
 │           ├── base.html
 │           ├── login.html
+│           ├── account_password.html
 │           ├── dashboard.html
 │           ├── traffic.html
 │           ├── domains.html
@@ -361,7 +372,8 @@ Lite-cPanel-Shared/
 │           ├── terminal.html
 │           ├── settings.html
 │           ├── admin_plans.html
-│           └── admin_users.html
+│           ├── admin_users.html
+│           └── admin_isolation.html
 ├── screenshot.png
 └── README.md
 ```
@@ -395,7 +407,8 @@ Please follow [Conventional Commits](https://www.conventionalcommits.org/) for c
 - [x] Docker containerization support
 - [x] Web-based terminal (xterm.js integration)
 - [x] MongoDB & Mongo Express management
-- [x] File Manager with compress/extract support
+- [x] File Manager with Ace Code Editor, Copy/Move, Bulk Delete & Permissions/Ownership fixer
+- [x] User Account & Process Isolation (sandboxed PHP-FPM/Next.js/cron, kernel hardening, AppArmor & `cgroups v2`)
 
 ---
 
