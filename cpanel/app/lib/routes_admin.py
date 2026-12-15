@@ -206,6 +206,9 @@ def admin_isolation():
             strict_php = request.form.get('strict_php') == '1'
             ok, msg = isolation_mgr.migrate_all_users_isolation(strict_php=strict_php)
             flash(msg, 'success' if ok else 'warning')
+        elif action == 'repair_isolated':
+            ok, msg = isolation_mgr.repair_all_isolated_php_fpm()
+            flash(msg, 'success' if ok else 'danger')
         return redirect(url_for('admin.admin_isolation'))
 
     overview = isolation_mgr.get_isolation_overview()
