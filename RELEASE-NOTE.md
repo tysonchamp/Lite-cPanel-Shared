@@ -1,5 +1,15 @@
 # Updates:
 
+## 16.12.2026 (MySQL User Management & Large Database Import)
+
+1. **MySQL User Management & Large Database Import (`database_mgr.py`, `routes_databases.py`, `databases.html`)**:
+   - Added full MySQL user management scoped safely for shared hosting accounts:
+     - **Attach User to Database** (`attach_user`): attach new or existing users (auto-prefixed `<username>_` for shared users) with host restriction (`localhost`, specific IP, or `%`) and **Read Only** (`SELECT, SHOW VIEW`) vs **Read & Write** (`ALL PRIVILEGES`).
+     - **Modify Permissions** (`set_permissions`), **Detach User** (`detach_user`, with optional permanent user deletion), **Delete MySQL User** (`delete_user`), and a **Database Users** overview table (`get_all_users_details`, `get_all_mysql_users`), blocking modifications to `SYSTEM_USERS` and enforcing tenant database ownership (also releasing plan database quotas on deletion).
+   - Added **Large Database Import** (`/databases/import`, `/databases/import-status/<job_id>`):
+     - Supports `.sql`, `.sql.gz`, `.gz`, and Zip-Slip-validated single-SQL `.zip` archives via either browser upload (up to 1 GB with XHR upload progress) or direct **Server / Home File** selection (streaming multi-GB SFTP/FTP dumps without proxy timeout/size issues).
+     - Streams payloads directly into the native `mysql`/`mariadb` CLI in a background worker (`--defaults-extra-file`, `--max-allowed-packet=512M`, optional `FOREIGN_KEY_CHECKS=0` and `--force`) with live job status polling.
+
 ## 15.12.2026 (User Control Panel Home, Modern UI Overhaul, Main Domain Type Selection & Next.js Build Fixes)
 
    - **Isolated PHP-FPM 503 Fix (`isolation_mgr.py`, `routes_admin.py`, `admin_isolation.html`)**:
