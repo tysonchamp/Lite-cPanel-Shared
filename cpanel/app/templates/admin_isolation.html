@@ -107,12 +107,19 @@
           <span>Isolated Accounts:</span>
           <strong>{{ overview.isolated_users }} / {{ overview.total_users }}</strong>
         </div>
-        <form method="POST" action="{{ url_for('admin.admin_isolation') }}" onsubmit="return confirm('Sequentially migrate all remaining non-isolated users? Each user is backed up before cutover and rolled back individually on failure.');">
+        <form method="POST" action="{{ url_for('admin.admin_isolation') }}" class="mb-2" onsubmit="return confirm('Sequentially migrate all remaining non-isolated users? Each user is backed up before cutover and rolled back individually on failure.');">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <input type="hidden" name="action" value="isolate_all">
           <input type="hidden" name="strict_php" value="{{ '1' if overview.settings.default_strict_php else '0' }}">
           <button type="submit" class="btn btn-sm btn-outline-primary w-100" {% if overview.isolated_users == overview.total_users %}disabled{% endif %}>
             <i class="fas fa-layer-group me-1"></i>Isolate All Remaining Users
+          </button>
+        </form>
+        <form method="POST" action="{{ url_for('admin.admin_isolation') }}" onsubmit="return confirm('Reload AppArmor profiles and rebuild/restart isolated PHP-FPM and Next.js services for all isolated users?');">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="action" value="repair_isolated">
+          <button type="submit" class="btn btn-sm btn-outline-success w-100" {% if overview.isolated_users == 0 %}disabled{% endif %}>
+            <i class="fas fa-wrench me-1"></i>Repair Isolated Services
           </button>
         </form>
       </div>

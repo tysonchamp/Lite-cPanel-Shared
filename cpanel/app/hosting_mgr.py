@@ -1,8 +1,15 @@
 import os
+import re
 import sqlite3
 import subprocess
 
 DB_PATH = '/var/lib/lite-cpanel/hosting.db'
+VALID_MAIN_DOMAIN_TYPES = ('domains', 'nextjs_apps', 'docker_apps')
+MAIN_DOMAIN_TYPE_LABELS = {
+    'domains': 'PHP / HTML',
+    'nextjs_apps': 'Next.js',
+    'docker_apps': 'Docker',
+}
 
 def _get_conn():
     # Ensure directory exists
@@ -48,6 +55,11 @@ def _init_db(conn):
     # Run migrations for existing databases
     try:
         cursor.execute("ALTER TABLE users ADD COLUMN main_domain TEXT")
+    except sqlite3.OperationalError:
+        pass # Column already exists
+
+    try:
+        cursor.execute("ALTER TABLE users ADD COLUMN main_domain_type TEXT DEFAULT 'domains'")
     except sqlite3.OperationalError:
         pass # Column already exists
         
@@ -277,9 +289,12 @@ def get_users():
     users = {}
     for row in cursor.fetchall():
         username = row['username']
+        keys = row.keys()
+        mtype = row['main_domain_type'] if 'main_domain_type' in keys and row['main_domain_type'] in VALID_MAIN_DOMAIN_TYPES else 'domains'
         users[username] = {
             "plan": row['plan_name'],
-            "main_domain": row['main_domain'] if 'main_domain' in row.keys() else '',
+            "main_domain": row['main_domain'] if 'main_domain' in keys else '',
+            "main_domain_type": mtype,
             "domains": [],
             "databases": [],
             "mongodb": [],
@@ -338,10 +353,82 @@ def validate_password_value(password, min_length=6):
     return True, ""
 
 
-def add_user(username, password, plan_name, main_domain):
+def _inspect_domain_vhost_type(domain):
+    """Detect existing vhost type ('nextjs_apps', 'docker_apps', 'domains', or None) and proxy port."""
+    candidates = [
+        f"/etc/nginx/sites-available/{domain}",
+        f"/etc/apache2/sites-available/{domain}.conf",
+        f"/etc/apache2/sites-available/{domain}-le-ssl.conf",
+    ]
+    found_any = False
+    detected_type = None
+    detected_port = None
+
+    for path in candidates:
+        if not os.path.exists(path):
+            continue
+        found_any = True
+        try:
+            with open(path, 'r') as f:
+                content = f.read()
+        except OSError:
+            continue
+
+        if '# NEXTJS_APP' in content:
+            detected_type = 'nextjs_apps'
+        elif '# DOCKER_APP' in content and detected_type is None:
+            detected_type = 'docker_apps'
+
+        if detected_port is None:
+            m = re.search(
+                r'(?:proxy_pass|ProxyPass\s+/)\s+http://(?:127\.0\.0\.1|localhost):(\d+)',
+                content,
+            )
+            if m:
+                try:
+                    detected_port = int(m.group(1))
+                except ValueError:
+                    pass
+
+    if detected_type is None and found_any:
+        detected_type = 'domains'
+    return detected_type, detected_port
+
+
+def _upsert_port_mapping(table_name, domain, port):
+    """Record a specific port mapping for a domain if not already stored."""
+    if table_name not in ('nextjs_ports', 'docker_ports') or not port:
+        return
+    conn = _get_conn()
+    cursor = conn.cursor()
+    cursor.execute(f"SELECT port FROM {table_name} WHERE domain = ?", (domain,))
+    if not cursor.fetchone():
+        try:
+            cursor.execute(
+                f"INSERT OR IGNORE INTO {table_name} (domain, port) VALUES (?, ?)",
+                (domain, int(port)),
+            )
+            conn.commit()
+        except sqlite3.IntegrityError:
+            pass
+    conn.close()
+
+
+def add_user(username, password, plan_name, main_domain, main_domain_type='domains'):
+    from security_mgr import validate_input
+
     pw_ok, pw_err = validate_password_value(password, min_length=1)
     if not pw_ok:
         return False, pw_err
+
+    main_domain = (main_domain or '').strip().lower()
+    dom_ok, dom_err = validate_input(main_domain, 'domain')
+    if not dom_ok:
+        return False, f"Invalid main domain: {dom_err}"
+
+    main_domain_type = (main_domain_type or 'domains').strip()
+    if main_domain_type not in VALID_MAIN_DOMAIN_TYPES:
+        return False, "Invalid main domain application type."
 
     conn = _get_conn()
     cursor = conn.cursor()
@@ -355,8 +442,16 @@ def add_user(username, password, plan_name, main_domain):
         conn.close()
         return False, "User already exists in cPanel."
         
-    # Ensure domain is not already in use
-    cursor.execute("SELECT id FROM user_resources WHERE resource_type = 'domains' AND resource_name = ?", (main_domain,))
+    # Ensure domain is not already in use across any web resource type
+    cursor.execute(
+        "SELECT id FROM user_resources WHERE resource_type IN ('domains', 'nextjs_apps', 'docker_apps') AND resource_name = ?",
+        (main_domain,),
+    )
+    if cursor.fetchone():
+        conn.close()
+        return False, "Main domain is already in use by another user."
+
+    cursor.execute("SELECT username FROM users WHERE main_domain = ?", (main_domain,))
     if cursor.fetchone():
         conn.close()
         return False, "Main domain is already in use by another user."
@@ -384,10 +479,16 @@ def add_user(username, password, plan_name, main_domain):
         conn.close()
         return False, f"Failed to create system user: {str(e)}"
 
-    cursor.execute("INSERT INTO users (username, plan_name, main_domain) VALUES (?, ?, ?)", (username, plan_name, main_domain))
+    cursor.execute(
+        "INSERT INTO users (username, plan_name, main_domain, main_domain_type) VALUES (?, ?, ?, ?)",
+        (username, plan_name, main_domain, main_domain_type),
+    )
     
-    # Also add the main domain to user_resources
-    cursor.execute("INSERT INTO user_resources (username, resource_type, resource_name) VALUES (?, ?, ?)", (username, 'domains', main_domain))
+    # Also add the main domain to user_resources under its chosen type
+    cursor.execute(
+        "INSERT INTO user_resources (username, resource_type, resource_name) VALUES (?, ?, ?)",
+        (username, main_domain_type, main_domain),
+    )
     
     conn.commit()
     conn.close()
@@ -468,6 +569,111 @@ def update_user_plan(username, new_plan_name):
     except Exception:
         pass
     return True, f"Plan updated successfully for {username}."
+
+
+def update_user_main_domain_type(username, new_type):
+    """Switch a user's main domain between PHP/HTML, Next.js App, and Docker App."""
+    new_type = (new_type or '').strip()
+    if new_type not in VALID_MAIN_DOMAIN_TYPES:
+        return False, "Invalid main domain application type."
+
+    conn = _get_conn()
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT username, main_domain, main_domain_type FROM users WHERE username = ?",
+        (username,),
+    )
+    row = cursor.fetchone()
+    if not row:
+        conn.close()
+        return False, "User not found."
+
+    main_domain = row['main_domain'] or ''
+    old_type = (
+        row['main_domain_type']
+        if 'main_domain_type' in row.keys() and row['main_domain_type'] in VALID_MAIN_DOMAIN_TYPES
+        else 'domains'
+    )
+    if not main_domain:
+        conn.close()
+        return False, f"User '{username}' does not have a main domain configured."
+
+    cursor.execute(
+        "SELECT resource_type FROM user_resources WHERE username = ? AND resource_name = ? AND resource_type IN ('domains', 'nextjs_apps', 'docker_apps')",
+        (username, main_domain),
+    )
+    existing_types = {r['resource_type'] for r in cursor.fetchall()}
+    conn.close()
+
+    existing_vhost_type, detected_port = _inspect_domain_vhost_type(main_domain)
+    extra_note = ""
+
+    if new_type == 'nextjs_apps':
+        if existing_vhost_type == 'nextjs_apps':
+            if detected_port:
+                _upsert_port_mapping('nextjs_ports', main_domain, detected_port)
+            if not get_nextjs_port(main_domain):
+                allocate_nextjs_port(main_domain)
+            extra_note = f" (existing Next.js proxy on port {get_nextjs_port(main_domain)} preserved)"
+        else:
+            from nextjs_mgr import add_nextjs_app
+            port = allocate_nextjs_port(main_domain)
+            ok_vh, msg_vh = add_nextjs_app(main_domain, port, role='user', username=username, is_main=True)
+            if not ok_vh:
+                return False, f"Failed converting main domain to Next.js app: {msg_vh}"
+            extra_note = f" (Next.js proxy configured on port {port})"
+    elif new_type == 'docker_apps':
+        if existing_vhost_type == 'docker_apps':
+            if detected_port:
+                _upsert_port_mapping('docker_ports', main_domain, detected_port)
+            if not get_docker_port(main_domain):
+                allocate_docker_port(main_domain)
+            extra_note = f" (existing Docker proxy on port {get_docker_port(main_domain)} preserved)"
+        else:
+            from docker_mgr import add_docker_app
+            port = allocate_docker_port(main_domain)
+            ok_vh, msg_vh = add_docker_app(main_domain, port, role='user', username=username, is_main=True)
+            if not ok_vh:
+                return False, f"Failed converting main domain to Docker app: {msg_vh}"
+            extra_note = f" (Docker proxy configured on port {port})"
+    else:
+        if existing_vhost_type == 'domains':
+            extra_note = " (existing PHP/HTML vhost preserved)"
+        else:
+            from domains_mgr import add_virtual_host
+            ok_vh, msg_vh = add_virtual_host(main_domain, role='user', username=username, is_main=True)
+            if not ok_vh:
+                return False, f"Failed converting main domain to PHP/HTML domain: {msg_vh}"
+            release_nextjs_port(main_domain)
+            release_docker_port(main_domain)
+            extra_note = " (PHP/HTML virtual host configured)"
+
+    if (
+        existing_vhost_type != new_type
+        and os.path.exists(f"/etc/apache2/sites-available/{main_domain}-le-ssl.conf")
+    ):
+        extra_note += "; regenerate SSL if HTTPS is enabled so the Apache SSL vhost reflects the new app type"
+
+    conn = _get_conn()
+    cursor = conn.cursor()
+    cursor.execute(
+        "UPDATE users SET main_domain_type = ? WHERE username = ?",
+        (new_type, username),
+    )
+    cursor.execute(
+        "DELETE FROM user_resources WHERE username = ? AND resource_name = ? AND resource_type IN ('domains', 'nextjs_apps', 'docker_apps')",
+        (username, main_domain),
+    )
+    cursor.execute(
+        "INSERT INTO user_resources (username, resource_type, resource_name) VALUES (?, ?, ?)",
+        (username, new_type, main_domain),
+    )
+    conn.commit()
+    conn.close()
+
+    if old_type == new_type and existing_types == {new_type}:
+        return True, f"Main domain '{main_domain}' verified as {MAIN_DOMAIN_TYPE_LABELS[new_type]}{extra_note}."
+    return True, f"Main domain '{main_domain}' updated to {MAIN_DOMAIN_TYPE_LABELS[new_type]} for {username}{extra_note}."
 
 
 def change_user_password(username, new_password):

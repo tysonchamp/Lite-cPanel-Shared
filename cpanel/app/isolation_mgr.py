@@ -1,6 +1,7 @@
 """User account, filesystem, process, and kernel isolation management for Lite-cPanel."""
 
 import glob
+import grp
 import json
 import logging
 import os
@@ -315,11 +316,15 @@ profile lite-cpanel-user-php flags=(attach_disconnected,mediate_deleted) {
   network inet6 dgram,
   network unix stream,
   network unix dgram,
-  deny network raw,
+  network netlink raw,
+  network netlink dgram,
+  deny network inet raw,
+  deny network inet6 raw,
   deny network packet,
   deny ptrace,
 
   /home/** rwk,
+  /tmp/** rwk,
   /run/lite-php/** rwk,
   /usr/sbin/php-fpm* mr,
   /usr/bin/php* mr,
@@ -349,16 +354,27 @@ profile lite-cpanel-user-node flags=(attach_disconnected,mediate_deleted) {
   network inet6 dgram,
   network unix stream,
   network unix dgram,
-  deny network raw,
+  network netlink raw,
+  network netlink dgram,
+  deny network inet raw,
+  deny network inet6 raw,
   deny network packet,
   deny ptrace,
 
-  /home/** rwkix,
+  /home/** mrwkix,
+  /tmp/** mrwk,
   /run/lite-nextjs/** rwk,
+  /bin/sh rix,
+  /bin/dash rix,
+  /bin/bash rix,
+  /usr/bin/env rix,
   /usr/bin/node* mrix,
+  /usr/bin/npm rix,
   /usr/local/bin/node* mrix,
+  /usr/local/bin/npm rix,
   /usr/local/lite-node/** mrix,
-  /usr/lib/node_modules/** r,
+  /usr/lib/node_modules/** mr,
+  /usr/local/lib/node_modules/** mr,
 
   deny /etc/shadow r,
   deny /etc/gshadow r,
@@ -579,6 +595,45 @@ def prepare_user_filesystem(username):
     return True, f"Prepared isolated filesystem permissions for {username}."
 
 
+def _get_www_data_gid(fallback_gid):
+    try:
+        return grp.getgrnam("www-data").gr_gid
+    except KeyError:
+        return fallback_gid
+
+
+def _get_php_tmpfiles_conf_path(username):
+    return f"/etc/tmpfiles.d/lite-cpanel-php-{_safe_service_token(username)}.conf"
+
+
+def _ensure_user_php_runtime_dir(username, uid, fallback_gid):
+    """Prepare setgid www-data socket dir (/run/lite-php/<user>) and persist via tmpfiles.d."""
+    www_gid = _get_www_data_gid(fallback_gid)
+    os.makedirs(PHP_RUN_DIR, exist_ok=True)
+    try:
+        os.chmod(PHP_RUN_DIR, 0o755)
+    except OSError:
+        pass
+
+    user_run_dir = os.path.join(PHP_RUN_DIR, username)
+    os.makedirs(user_run_dir, exist_ok=True)
+    os.chown(user_run_dir, uid, www_gid)
+    os.chmod(user_run_dir, 0o2750)
+
+    tmpfiles_path = _get_php_tmpfiles_conf_path(username)
+    try:
+        os.makedirs(os.path.dirname(tmpfiles_path), exist_ok=True)
+        group_name = "www-data" if www_gid != fallback_gid else username
+        with open(tmpfiles_path, "w") as f:
+            f.write(f"d {user_run_dir} 2750 {username} {group_name} -\n")
+        os.chmod(tmpfiles_path, 0o644)
+        if shutil.which("systemd-tmpfiles"):
+            subprocess.run(["systemd-tmpfiles", "--create", tmpfiles_path], capture_output=True, check=False)
+    except OSError:
+        pass
+    return user_run_dir
+
+
 def _build_user_php_fpm_conf(username, php_version, strict_php=False, plan_limits=None):
     socket_path = get_user_php_socket_path(username, php_version)
     home_dir = f"/home/{username}"
@@ -594,11 +649,7 @@ def _build_user_php_fpm_conf(username, php_version, strict_php=False, plan_limit
         f"error_log = {home_dir}/tmp/php{php_version}-fpm-error.log\n"
         f"daemonize = no\n\n"
         f"[user_{username}]\n"
-        f"user = {username}\n"
-        f"group = {username}\n"
         f"listen = {socket_path}\n"
-        f"listen.owner = www-data\n"
-        f"listen.group = www-data\n"
         f"listen.mode = 0660\n"
         f"pm = ondemand\n"
         f"pm.max_children = 10\n"
@@ -614,6 +665,7 @@ def _build_user_php_fpm_conf(username, php_version, strict_php=False, plan_limit
 
 def _build_user_php_systemd_unit(username, php_version, fpm_bin, conf_path, uid):
     home_dir = f"/home/{username}"
+    run_dir = os.path.join(PHP_RUN_DIR, username)
     apparmor_line = (
         "AppArmorProfile=lite-cpanel-user-php\n"
         if os.path.exists(os.path.join(APPARMOR_DIR, "lite-cpanel-user-php"))
@@ -622,14 +674,11 @@ def _build_user_php_systemd_unit(username, php_version, fpm_bin, conf_path, uid)
     return (
         "[Unit]\n"
         f"Description=Lite-cPanel Isolated PHP {php_version} FPM ({username})\n"
-        "After=network.target\n\n"
+        "After=network.target systemd-tmpfiles-setup.service\n\n"
         "[Service]\n"
         "Type=simple\n"
         f"User={username}\n"
         f"Group={username}\n"
-        f"RuntimeDirectory=lite-php/{username}\n"
-        "RuntimeDirectoryMode=0755\n"
-        "RuntimeDirectoryPreserve=yes\n"
         f"ExecStart={fpm_bin} --nodaemonize --fpm-config {conf_path}\n"
         "ExecReload=/bin/kill -USR2 $MAINPID\n"
         "Restart=on-failure\n"
@@ -638,8 +687,9 @@ def _build_user_php_systemd_unit(username, php_version, fpm_bin, conf_path, uid)
         "ProtectSystem=strict\n"
         "ProtectHome=tmpfs\n"
         f"BindPaths={home_dir}\n"
-        "BindReadOnlyPaths=/etc/ssl/certs /etc/resolv.conf /usr/share/php\n"
-        "InaccessiblePaths=/root /var/lib/lite-cpanel /etc/shadow /etc/mysql /etc/letsencrypt\n"
+        f"ReadWritePaths={run_dir}\n"
+        "BindReadOnlyPaths=-/etc/ssl/certs -/etc/resolv.conf -/usr/share/php\n"
+        "InaccessiblePaths=-/root -/var/lib/lite-cpanel -/etc/shadow -/etc/mysql -/etc/letsencrypt\n"
         "PrivateTmp=yes\n"
         "PrivateDevices=yes\n"
         "ProtectKernelTunables=yes\n"
@@ -679,6 +729,13 @@ def provision_user_php_fpm(username, php_version, strict_php=False, plan_limits=
     os.chown(tmp_dir, pw.pw_uid, pw.pw_gid)
     os.chmod(tmp_dir, 0o700)
 
+    error_log_path = os.path.join(tmp_dir, f"php{php_version}-fpm-error.log")
+    if os.path.exists(error_log_path) and not os.path.islink(error_log_path):
+        os.chown(error_log_path, pw.pw_uid, pw.pw_gid)
+        os.chmod(error_log_path, 0o640)
+
+    _ensure_user_php_runtime_dir(username, pw.pw_uid, pw.pw_gid)
+
     conf_dir = os.path.join(PHP_ISOLATION_CONF_DIR, str(php_version))
     os.makedirs(conf_dir, exist_ok=True)
     conf_path = os.path.join(conf_dir, f"{username}.conf")
@@ -686,8 +743,17 @@ def provision_user_php_fpm(username, php_version, strict_php=False, plan_limits=
         f.write(_build_user_php_fpm_conf(username, php_version, strict_php=strict_php, plan_limits=plan_limits))
     os.chmod(conf_path, 0o644)
 
-    # Validate PHP-FPM config before reloading systemd
-    chk = subprocess.run([fpm_bin, "-t", "--fpm-config", conf_path], capture_output=True, text=True)
+    # Validate PHP-FPM config as the target user so any touched error_log stays owned by username
+    chk_kwargs = {"capture_output": True, "text": True}
+    if os.geteuid() == 0:
+        chk_kwargs["user"] = pw.pw_uid
+        chk_kwargs["group"] = pw.pw_gid
+    chk = subprocess.run([fpm_bin, "-t", "--fpm-config", conf_path], **chk_kwargs)
+    if os.path.exists(error_log_path) and not os.path.islink(error_log_path):
+        try:
+            os.chown(error_log_path, pw.pw_uid, pw.pw_gid)
+        except OSError:
+            pass
     if chk.returncode != 0:
         return False, f"PHP-FPM config test failed: {(chk.stderr or chk.stdout).strip()}"
 
@@ -698,8 +764,11 @@ def provision_user_php_fpm(username, php_version, strict_php=False, plan_limits=
 
     apply_user_cgroups(username, plan_limits=plan_limits)
     if shutil.which("systemctl"):
+        subprocess.run(["systemctl", "stop", service_name], capture_output=True, check=False)
         subprocess.run(["systemctl", "daemon-reload"], capture_output=True, check=False)
-        res = subprocess.run(["systemctl", "enable", "--now", service_name], capture_output=True, text=True)
+        _ensure_user_php_runtime_dir(username, pw.pw_uid, pw.pw_gid)
+        res = subprocess.run(["systemctl", "restart", service_name], capture_output=True, text=True)
+        subprocess.run(["systemctl", "enable", service_name], capture_output=True, text=True)
         if res.returncode != 0:
             return False, f"Failed to start {service_name}: {(res.stderr or res.stdout).strip()}"
 
@@ -733,6 +802,20 @@ def remove_user_php_fpm(username, php_version=None):
         except OSError:
             pass
 
+    if php_version is None:
+        tmpfiles_path = _get_php_tmpfiles_conf_path(username)
+        if os.path.exists(tmpfiles_path):
+            try:
+                os.remove(tmpfiles_path)
+            except OSError:
+                pass
+        run_dir = os.path.join(PHP_RUN_DIR, username)
+        if os.path.isdir(run_dir):
+            try:
+                shutil.rmtree(run_dir)
+            except OSError:
+                pass
+
     if shutil.which("systemctl"):
         subprocess.run(["systemctl", "daemon-reload"], capture_output=True, check=False)
 
@@ -750,7 +833,18 @@ def _resolve_nextjs_exec(app_path, port):
         npm_bin = shutil.which("npm") or "/usr/bin/npm"
 
     next_bin = os.path.join(app_path, "node_modules", ".bin", "next")
-    if os.path.exists(next_bin):
+    pkg_json = os.path.join(app_path, "package.json")
+    custom_start = False
+    if os.path.isfile(pkg_json):
+        try:
+            with open(pkg_json, "r") as f:
+                start_script = str((json.load(f).get("scripts") or {}).get("start") or "")
+            if start_script and "next" not in start_script:
+                custom_start = True
+        except Exception:
+            pass
+
+    if os.path.exists(next_bin) and not custom_start:
         return f"{node_bin} {next_bin} start -p {int(port)}", node_bin, None
     return f"{npm_bin} start -- -p {int(port)}", node_bin, None
 
@@ -769,6 +863,12 @@ def provision_user_nextjs_service(username, domain, app_path, port, plan_limits=
     exec_cmd, node_bin, err = _resolve_nextjs_exec(app_path, port)
     if err:
         return False, err
+
+    try:
+        from process_mgr import ensure_node_bin_executable
+        ensure_node_bin_executable(app_path)
+    except Exception:
+        pass
 
     home_dir = f"/home/{username}"
     node_dir = os.path.dirname(node_bin)
@@ -800,8 +900,8 @@ def provision_user_nextjs_service(username, domain, app_path, port, plan_limits=
         "ProtectSystem=strict\n"
         "ProtectHome=tmpfs\n"
         f"BindPaths={home_dir}\n"
-        "BindReadOnlyPaths=/etc/ssl/certs /etc/resolv.conf\n"
-        "InaccessiblePaths=/root /var/lib/lite-cpanel /etc/shadow /etc/mysql /etc/letsencrypt\n"
+        "BindReadOnlyPaths=-/etc/ssl/certs -/etc/resolv.conf\n"
+        "InaccessiblePaths=-/root -/var/lib/lite-cpanel -/etc/shadow -/etc/mysql -/etc/letsencrypt\n"
         "PrivateTmp=yes\n"
         "PrivateDevices=yes\n"
         "ProtectKernelTunables=yes\n"
@@ -822,9 +922,18 @@ def provision_user_nextjs_service(username, domain, app_path, port, plan_limits=
         f.write(unit_content)
 
     apply_user_cgroups(username, plan_limits=plan_limits)
+    try:
+        from process_mgr import list_processes, manage_process
+        if any(p.get("name") == domain for p in list_processes()):
+            manage_process("delete", domain)
+    except Exception:
+        pass
+
     if shutil.which("systemctl"):
+        subprocess.run(["systemctl", "stop", service_name], capture_output=True, check=False)
         subprocess.run(["systemctl", "daemon-reload"], capture_output=True, check=False)
-        res = subprocess.run(["systemctl", "enable", "--now", service_name], capture_output=True, text=True)
+        res = subprocess.run(["systemctl", "restart", service_name], capture_output=True, text=True)
+        subprocess.run(["systemctl", "enable", service_name], capture_output=True, text=True)
         if res.returncode != 0:
             return False, f"Failed to start {service_name}: {(res.stderr or res.stdout).strip()}"
 
@@ -1465,6 +1574,8 @@ def migrate_user_isolation(username, strict_php=False):
         port = get_nextjs_port(dom) or app.get("port")
         if not port or port == "Unknown":
             continue
+        if dom not in root_pm2_names and not os.path.exists(os.path.join(app_path, "package.json")):
+            continue
         if dom in root_pm2_names:
             manage_process("delete", dom)
         ok_nx, msg_nx = provision_user_nextjs_service(username, dom, app_path, port, plan_limits=plan_limits)
@@ -1549,6 +1660,72 @@ def migrate_all_users_isolation(strict_php=False):
     if failed:
         return False, f"Isolated {len(succeeded)} user(s), {len(failed)} failed: {'; '.join(failed)}"
     return True, f"Isolated {len(succeeded)} user(s) successfully."
+
+
+def repair_all_isolated_php_fpm():
+    """Rebuild and restart isolated PHP-FPM configs, systemd units, runtime dirs, and error logs."""
+    if os.path.exists(APPARMOR_DIR):
+        install_apparmor_profiles()
+
+    from php_mgr import get_default_php_version, get_php_domains
+    default_php = get_default_php_version()
+    php_domain_map = {d["domain"]: d for d in get_php_domains("admin", None)}
+
+    users = get_users()
+    repaired_units = 0
+    errors = []
+
+    for username, udata in users.items():
+        if not is_user_isolated(username):
+            continue
+        rec = get_user_isolation_record(username)
+        strict_php = bool(rec.get("strict_php"))
+        plan_limits = get_user_plan_limits(username)
+
+        versions = set()
+        for conf in glob.glob(os.path.join(PHP_ISOLATION_CONF_DIR, "*", f"{username}.conf")):
+            ver = os.path.basename(os.path.dirname(conf))
+            if re.fullmatch(r"\d+\.\d+", ver):
+                versions.add(ver)
+        for domain in _get_user_all_domains(username, udata):
+            info = php_domain_map.get(domain)
+            if info:
+                ver = info.get("php_version") or default_php
+                if ver and ver != "Unknown":
+                    versions.add(ver)
+
+        for ver in sorted(versions):
+            ok, msg = provision_user_php_fpm(
+                username, ver, strict_php=strict_php, plan_limits=plan_limits
+            )
+            if ok:
+                repaired_units += 1
+            else:
+                errors.append(f"{username} (PHP {ver}): {msg}")
+
+        try:
+            from nextjs_mgr import get_nextjs_apps
+            next_map = {a["domain"]: a for a in get_nextjs_apps("user", username)}
+        except Exception:
+            next_map = {}
+        for svc in list_user_nextjs_services(username=username):
+            dom = svc["name"]
+            port = svc.get("port")
+            app_info = next_map.get(dom)
+            if app_info and port:
+                ok_nx, msg_nx = provision_user_nextjs_service(
+                    username, dom, app_info["path"], port, plan_limits=plan_limits
+                )
+                if ok_nx:
+                    repaired_units += 1
+                else:
+                    errors.append(f"{username} (Next.js {dom}): {msg_nx}")
+
+    if errors and repaired_units == 0:
+        return False, "; ".join(errors)
+    if errors:
+        return False, f"Repaired {repaired_units} isolated service(s), errors: {'; '.join(errors)}"
+    return True, f"Repaired and restarted {repaired_units} isolated PHP-FPM / Next.js service(s) successfully."
 
 
 def cleanup_user_isolation(username):

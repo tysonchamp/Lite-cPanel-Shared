@@ -79,14 +79,15 @@ def get_virtual_hosts(role='admin', username=None):
         if os.path.exists(os.path.join(le_live_dir, domain, 'fullchain.pem')):
             grouped_vhosts[domain]['has_ssl'] = True
 
-    # Next.js App Filtering
-    # Remove any domains that contain the '# NEXTJS_APP' marker in any of their configs.
+    # Next.js / Docker App Filtering
+    # Remove any domains that contain '# NEXTJS_APP' or '# DOCKER_APP' in any of their configs.
     domains_to_remove = []
     for domain, data in grouped_vhosts.items():
         for server, path in data['config_paths'].items():
             try:
                 with open(path, 'r') as f:
-                    if '# NEXTJS_APP' in f.read():
+                    content = f.read()
+                    if '# NEXTJS_APP' in content or '# DOCKER_APP' in content:
                         domains_to_remove.append(domain)
                         break
             except Exception:
@@ -113,9 +114,9 @@ def get_virtual_hosts(role='admin', username=None):
     if role == 'user' and username:
         user_info = user_db.get(username, {})
         
-        # Collect both addon domains and the main domain
+        # Collect addon domains plus main domain when main domain is standard PHP/HTML
         user_domains = set(user_info.get('domains', []))
-        if user_info.get('main_domain'):
+        if user_info.get('main_domain') and user_info.get('main_domain_type', 'domains') == 'domains':
             user_domains.add(user_info['main_domain'])
             
         return [v for k, v in grouped_vhosts.items() if k in user_domains]

@@ -1,5 +1,25 @@
 # Updates:
 
+## 15.12.2026 (User Control Panel Home, Modern UI Overhaul, Main Domain Type Selection & Next.js Build Fixes)
+
+   - **Isolated PHP-FPM 503 Fix (`isolation_mgr.py`, `routes_admin.py`, `admin_isolation.html`)**:
+     - Fixed two root causes causing `lite-php-fpm-*` units to crash-loop with `78/CONFIG` / `503 Service Unavailable`: (1) running `php-fpm -t` as `root` previously created `/home/<user>/tmp/php*-fpm-error.log` owned by `root:root`, causing `Permission denied (13)` when the unprivileged `User=<user>` unit started; (2) `listen.owner = www-data` / `listen.group = www-data` failed with `EPERM` inside `NoNewPrivileges=yes` / `CapabilityBoundingSet=` units.
+     - Fixed by validating `php-fpm -t` as the target user + fixing `error_log` ownership, creating setgid `2750 <user>:www-data` runtime directories in `/run/lite-php/<user>` persisted via `/etc/tmpfiles.d/lite-cpanel-php-<user>.conf` + `ReadWritePaths=`, removing `listen.owner`/`listen.group` (so newly created `0660` sockets inherit `www-data` group automatically for Apache), adding `/tmp/** rwk` in `lite-cpanel-user-php` AppArmor, updating both AppArmor profiles from `deny network raw` to `network netlink raw`/`dgram` + `deny network inet raw`/`inet6 raw` so Next.js 16 `uv_interface_addresses()` works instead of throwing `ERR_SYSTEM_ERROR (13)`, adding `m` (`mmap` exec for `.node` native addons) and shell/env paths in `lite-cpanel-user-node` + stopping conflicting root PM2 units in `provision_user_nextjs_service`, prefixing optional systemd bind paths with `-`, and adding **Repair Isolated Services** in `/admin/isolation`.
+
+2. **User Control Panel Home & Modern UI/UX Overhaul (`base.html`, `dashboard.html`, `login.html`, `routes_dashboard.py`)**:
+   - Replaced the system process monitor on shared user logins with a categorized **Control Panel Home** (`dashboard.html`) featuring instant `/` search filtering, clickable tool tiles across **Files**, **Domains & DNS**, **Software & Applications**, **Databases**, **Metrics & Automation**, and **Account & Security**, plus a right-hand **General Information & Plan Quotas** sidebar (`user_summary` in `routes_dashboard.py`) showing primary domain/type, home disk usage, resource usage bars, and cgroups CPU/RAM/task caps.
+   - Restricted global `ps aux` process listing in `/api/sysinfo` to `admin` sessions only and added a **Root Panel** quick-actions strip to the Admin Dashboard.
+   - Upgraded global UI/UX styling across `base.html` and `login.html` with `Plus Jakarta Sans` typography, active sidebar route highlighting, categorized sidebar navigation sections, responsive mobile sidebar drawer, sticky frosted top bar, refined cards/tables/buttons/modals, and a modernized login screen.
+
+2. **Main Domain Type Selection for Users (PHP/HTML, Next.js, Docker)**:
+   - Added **Main Domain Type** (`domains`, `nextjs_apps`, `docker_apps`) support to shared user creation and account editing (`hosting_mgr.py`, `routes_admin.py`, `admin_users.html`):
+     - Admins can now choose whether a new user's `main_domain` is provisioned as a **PHP / HTML Website**, **Next.js App** (auto-allocated port `3000+` + reverse proxy), or **Docker App** (auto-allocated port `9000+` + reverse proxy).
+     - Added `main_domain_type` migration on `users`, cross-type uniqueness validation, and `update_user_main_domain_type` in **Manage Users -> Edit Account** so existing users (e.g., accounts running Next.js or Docker apps) can be switched cleanly while preserving matching proxy/SSL configurations and syncing `user_resources` counts.
+     - Updated `nextjs_mgr.py`, `docker_mgr.py`, `domains_mgr.py`, `routes_dashboard.py`, and `nextjs.html`/`docker.html` to recognize main domains across PHP/HTML, Next.js, and Docker, filter `# DOCKER_APP` vhosts from PHP/HTML Domains, track Docker traffic, protect proxy main domains from accidental standalone deletion, and skip empty Next.js systemd activation on initial auto-isolation until `package.json` exists.
+   - **Next.js Build & Process Manager Fix (`process_mgr.py`, `routes_nextjs.py`, `processes.html`)**:
+     - Hardened `run_npm_command` to detect missing `package.json`, auto-repair non-executable `node_modules/.bin/*` scripts and non-traversable `node_modules` directories (`chmod +x` after ZIP uploads or `644`/`660` permission fixes), prepend `<app_path>/node_modules/.bin` to `PATH`, auto-install `devDependencies` (`npm install --include=dev`) or auto-rebuild stale/corrupt `node_modules` when `next`/`react` is missing, detect missing `react` in `package.json`, set per-user `NPM_CONFIG_CACHE`, reclaim root-owned `node_modules`/`.next` in user homes, and strip `npm notice` spam.
+     - Updated `processes.html` and `routes_nextjs.py` to display the exact target app directory (`App directory: ...`), auto-select single domains, and provide visible **NPM Install**, **Clean Install** (`npm_clean_install`), **NPM Build**, and **Start App** buttons.
+
 ## 15.12.2026 (User Account & Process Isolation Module, Code Editor & File Manager Enhancements)
 
 1. **User Account & Process Isolation (`isolation_mgr.py`, `/admin/isolation`)**:

@@ -59,32 +59,29 @@
                     
                     <div class="col-md-6">
                         <label class="form-label small fw-bold">Select Next.js Domain</label>
-                        <select name="domain" id="domainSelect" class="form-select" required>
+                        <select name="domain" id="domainSelect" class="form-select" required onchange="updateSelectedAppPath()">
                             <option value="">-- Choose a Domain --</option>
                             {% for app in configured_apps %}
-                            <option value="{{ app.domain }}">{{ app.domain }} (Auto Port: {{ app.port }})</option>
+                            <option value="{{ app.domain }}" data-path="{{ app.path }}" {% if configured_apps|length == 1 %}selected{% endif %}>{{ app.domain }} (Auto Port: {{ app.port }})</option>
                             {% endfor %}
                         </select>
+                        <small id="selectedAppPathHint" class="form-text text-muted mt-1 d-block"></small>
                     </div>
 
-                    <div class="col-md-3">
-                        <div class="d-flex gap-1">
-                            <button type="submit" class="btn btn-success flex-grow-1"><i class="fas fa-play me-1"></i> Start App</button>
-                            <div class="dropdown">
-                                <button class="btn btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown"></button>
-                                <ul class="dropdown-menu dropdown-menu-end shadow">
-                                    <li>
-                                        <button type="button" class="dropdown-item" onclick="submitAction('npm_install')">
-                                            <i class="fas fa-box-open me-2 text-primary"></i> NPM Install
-                                        </button>
-                                    </li>
-                                    <li>
-                                        <button type="button" class="dropdown-item" onclick="submitAction('npm_build')">
-                                            <i class="fas fa-hammer me-2 text-warning"></i> NPM Build
-                                        </button>
-                                    </li>
-                                </ul>
-                            </div>
+                    <div class="col-md-6">
+                        <div class="d-flex flex-wrap gap-2">
+                            <button type="button" class="btn btn-outline-primary" onclick="submitAction('npm_install', this)">
+                                <i class="fas fa-box-open me-1"></i> NPM Install
+                            </button>
+                            <button type="button" class="btn btn-outline-secondary" onclick="if (confirm('Delete node_modules and run a fresh npm install?')) submitAction('npm_clean_install', this);" title="Remove stale/uploaded node_modules and reinstall cleanly">
+                                <i class="fas fa-broom me-1"></i> Clean Install
+                            </button>
+                            <button type="button" class="btn btn-outline-warning" onclick="submitAction('npm_build', this)">
+                                <i class="fas fa-hammer me-1"></i> NPM Build
+                            </button>
+                            <button type="submit" class="btn btn-success flex-grow-1">
+                                <i class="fas fa-play me-1"></i> Start App
+                            </button>
                         </div>
                     </div>
                 </form>
@@ -94,6 +91,21 @@
 </div>
 
 <script>
+    function updateSelectedAppPath() {
+        const select = document.getElementById('domainSelect');
+        const hint = document.getElementById('selectedAppPathHint');
+        if (!select || !hint) return;
+        const opt = select.options[select.selectedIndex];
+        const appPath = opt ? opt.getAttribute('data-path') : '';
+        if (appPath) {
+            hint.innerHTML = 'App directory: <code>' + appPath + '</code> (upload <code>package.json</code> here)';
+        } else {
+            hint.innerHTML = '';
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', updateSelectedAppPath);
+
     function quickFill(domain, port) {
         const select = document.getElementById('domainSelect');
         for (let i = 0; i < select.options.length; i++) {
@@ -102,9 +114,10 @@
                 break;
             }
         }
+        updateSelectedAppPath();
     }
 
-    function submitAction(action) {
+    function submitAction(action, triggerBtn) {
         const domain = document.getElementById('domainSelect').value;
         if (!domain) {
             alert('Please select a domain first.');
@@ -115,7 +128,7 @@
         document.getElementById('formAction').value = action;
 
         // Show a loading state
-        const btn = event.target.closest('button');
+        const btn = triggerBtn || (window.event && window.event.target ? window.event.target.closest('button') : null);
         if (btn) {
             btn.innerHTML = '<i class="fas fa-spinner fa-spin me-2"></i> Running...';
             btn.disabled = true;

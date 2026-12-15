@@ -8,10 +8,22 @@ import logging
 from nextjs_mgr import get_nextjs_apps, add_nextjs_app, toggle_nextjs_app, delete_nextjs_app
 from domains_mgr import get_port80_webserver
 from process_mgr import is_pm2_installed, start_nextjs_app, manage_process, run_npm_command, list_processes, get_process_logs
-from hosting_mgr import allocate_nextjs_port, get_nextjs_port, get_user_data, get_owner_of_resource
+from hosting_mgr import allocate_nextjs_port, get_nextjs_port, get_user_data, get_users, get_owner_of_resource
 import isolation_mgr
 
 nextjs_bp = Blueprint('nextjs', __name__)
+
+def _resolve_nextjs_owner(domain, role, username):
+    if role == 'user':
+        return username
+    owner = get_owner_of_resource('nextjs_apps', domain)
+    if owner:
+        return owner
+    for uname, udata in get_users().items():
+        if udata.get('main_domain') == domain and udata.get('main_domain_type', 'domains') == 'nextjs_apps':
+            return uname
+    return None
+
 
 @nextjs_bp.route('/nextjs', methods=['GET', 'POST'])
 @login_required
@@ -134,7 +146,7 @@ def process_manager():
                 return redirect(url_for('nextjs.process_manager'))
 
             path = target_app['path']
-            owner = username if role == 'user' else get_owner_of_resource('nextjs_apps', domain)
+            owner = _resolve_nextjs_owner(domain, role, username)
             if owner and isolation_mgr.is_user_isolated(owner):
                 success, msg = isolation_mgr.provision_user_nextjs_service(owner, domain, path, port)
             else:
@@ -154,7 +166,7 @@ def process_manager():
                 success, msg = manage_process(action, name)
             flash(msg, 'success' if success else 'danger')
 
-        elif action in ['npm_install', 'npm_build']:
+        elif action in ['npm_install', 'npm_clean_install', 'npm_build']:
             domain = request.form.get('domain')
             target_app = next((app for app in configured_apps if app['domain'] == domain), None)
             if not target_app:
@@ -162,8 +174,13 @@ def process_manager():
                 return redirect(url_for('nextjs.process_manager'))
 
             path = target_app['path']
-            owner = username if role == 'user' else get_owner_of_resource('nextjs_apps', domain)
-            cmd = 'install' if action == 'npm_install' else 'run build'
+            owner = _resolve_nextjs_owner(domain, role, username)
+            if action == 'npm_install':
+                cmd = 'install'
+            elif action == 'npm_clean_install':
+                cmd = 'clean install'
+            else:
+                cmd = 'run build'
             success, msg = run_npm_command(path, cmd, username=owner)
             flash(msg, 'success' if success else 'danger')
 

@@ -5,133 +5,472 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Lite cPanel</title>
     <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
-        body { font-family: 'Inter', 'Segoe UI', sans-serif; background-color: #f0f2f5; color: #1a1a1a; }
-        .sidebar { 
-            width: 260px; 
-            background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%); 
-            color: #cbd5e1; 
-            position: fixed; 
-            top: 0; 
-            bottom: 0; 
-            padding: 20px 0; 
-            overflow-y: auto; 
-            box-shadow: 4px 0 10px rgba(0,0,0,0.1);
-            transition: all 0.3s ease;
-            z-index: 1000;
+        :root {
+            --cp-bg: #f3f6fb;
+            --cp-surface: #ffffff;
+            --cp-border: #e4eaf3;
+            --cp-text: #0f172a;
+            --cp-muted: #64748b;
+            --cp-primary: #2563eb;
+            --cp-primary-hover: #1d4ed8;
+            --cp-primary-soft: rgba(37, 99, 235, 0.10);
+            --cp-sidebar-w: 266px;
+            --cp-radius: 14px;
+        }
+
+        body {
+            font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background-color: var(--cp-bg);
+            color: var(--cp-text);
+            -webkit-font-smoothing: antialiased;
+        }
+
+        /* Sidebar */
+        .sidebar {
+            width: var(--cp-sidebar-w);
+            background: linear-gradient(180deg, #0b1120 0%, #111b33 65%, #0f172a 100%);
+            color: #cbd5e1;
+            position: fixed;
+            top: 0;
+            bottom: 0;
+            left: 0;
+            padding: 18px 12px 24px;
+            overflow-y: auto;
+            box-shadow: 6px 0 24px rgba(2, 6, 23, 0.16);
+            transition: transform 0.25s ease;
+            z-index: 1040;
         }
         .sidebar::-webkit-scrollbar { width: 5px; }
-        .sidebar::-webkit-scrollbar-thumb { background: #334155; border-radius: 10px; }
-        
-        .sidebar-brand { padding: 0 25px 25px; border-bottom: 1px solid rgba(255,255,255,0.05); margin-bottom: 15px; }
-        
-        .sidebar a { 
-            display: flex; 
-            align-items: center; 
-            padding: 12px 25px; 
-            color: #94a3b8; 
-            text-decoration: none; 
-            font-size: 0.88rem; 
-            font-weight: 500;
-            transition: all 0.2s ease;
-            border-left: 3px solid transparent;
-        }
-        .sidebar a i { 
-            width: 20px; 
-            margin-right: 12px; 
-            font-size: 1.1rem; 
-            text-align: center;
-            opacity: 0.7;
-            transition: all 0.2s ease;
-        }
-        .sidebar a:hover { 
-            background: rgba(255,255,255,0.03); 
-            color: #f8fafc; 
-            border-left-color: #3b82f6;
-        }
-        .sidebar a:hover i { opacity: 1; transform: scale(1.1); color: #3b82f6; }
-        
-        .main-content { margin-left: 260px; padding: 25px 35px; min-height: 100vh; }
-        .header { 
-            background: white; 
-            padding: 15px 25px; 
-            margin-bottom: 30px; 
-            border-radius: 12px; 
-            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); 
-            display: flex; 
-            justify-content: space-between; 
+        .sidebar::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.25); border-radius: 10px; }
+
+        .sidebar-brand {
+            padding: 8px 10px 18px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+            margin-bottom: 14px;
+            display: flex;
+            flex-direction: column;
             align-items: center;
-            border: 1px solid #e2e8f0;
+            gap: 10px;
         }
-        
-        /* Card & Utility Styles */
-        .card { border-radius: 12px; border: 1px solid #e2e8f0; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.02); background: white; }
-        .card-header { background: white; padding: 15px 20px; font-weight: 600; font-size: 0.95rem; border-bottom: 1px solid #e2e8f0; }
-        
-        .stat-card { 
-            background: white; 
-            border-radius: 12px; 
-            padding: 24px; 
-            text-align: left; 
-            box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); 
-            border: 1px solid #e2e8f0;
-            transition: transform 0.2s ease;
+        .sidebar-logo-wrap {
+            background: rgba(255, 255, 255, 0.96);
+            border-radius: 12px;
+            padding: 8px 16px;
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
         }
-        .stat-card i { font-size: 1.5rem; margin-bottom: 15px; color: #3b82f6; display: block; }
-        .stat-card h3 { margin: 0; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; font-weight: 700; }
-        .stat-card p { margin: 8px 0 0; color: #1e293b; font-size: 1.4rem; font-weight: 800; }
-        .progress-bar-custom { height: 6px; border-radius: 3px; background: #f1f5f9; margin-top: 15px; overflow: hidden; }
-        .progress-bar-fill { height: 100%; background: linear-gradient(90deg, #3b82f6, #2563eb); transition: width 0.8s ease; }
+        .sidebar-role-pill {
+            font-size: 0.68rem;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            font-weight: 700;
+            padding: 3px 10px;
+            border-radius: 999px;
+            background: rgba(59, 130, 246, 0.16);
+            color: #93c5fd;
+            border: 1px solid rgba(59, 130, 246, 0.28);
+        }
+
+        .sidebar-section {
+            font-size: 0.66rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.09em;
+            color: #64748b;
+            padding: 12px 14px 5px;
+        }
+
+        .sidebar a {
+            display: flex;
+            align-items: center;
+            padding: 9px 13px;
+            margin-bottom: 2px;
+            border-radius: 10px;
+            color: #94a3b8;
+            text-decoration: none;
+            font-size: 0.85rem;
+            font-weight: 500;
+            transition: all 0.18s ease;
+        }
+        .sidebar a i {
+            width: 20px;
+            margin-right: 11px;
+            font-size: 0.96rem;
+            text-align: center;
+            opacity: 0.8;
+            transition: all 0.18s ease;
+        }
+        .sidebar a:hover {
+            background: rgba(255, 255, 255, 0.07);
+            color: #f8fafc;
+        }
+        .sidebar a:hover i {
+            opacity: 1;
+            transform: translateX(1px);
+        }
+        .sidebar a.active {
+            background: linear-gradient(90deg, rgba(37, 99, 235, 0.92), rgba(59, 130, 246, 0.78));
+            color: #ffffff;
+            font-weight: 600;
+            box-shadow: 0 4px 12px rgba(37, 99, 235, 0.30);
+        }
+        .sidebar a.active i {
+            color: #ffffff !important;
+            opacity: 1;
+        }
+
+        .sidebar-backdrop {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(15, 23, 42, 0.45);
+            backdrop-filter: blur(2px);
+            z-index: 1035;
+        }
+        .sidebar-backdrop.show { display: block; }
+
+        /* Main Layout */
+        .main-content {
+            margin-left: var(--cp-sidebar-w);
+            padding: 22px 32px 36px;
+            min-height: 100vh;
+            transition: margin-left 0.25s ease;
+        }
+
+        .header {
+            background: rgba(255, 255, 255, 0.92);
+            backdrop-filter: blur(10px);
+            padding: 14px 22px;
+            margin-bottom: 24px;
+            border-radius: var(--cp-radius);
+            box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            border: 1px solid var(--cp-border);
+            position: sticky;
+            top: 14px;
+            z-index: 1020;
+        }
+        .header h4 {
+            font-weight: 700;
+            font-size: 1.15rem;
+            letter-spacing: -0.02em;
+            color: var(--cp-text);
+        }
+
+        .user-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            background: #f8fafc;
+            border: 1px solid var(--cp-border);
+            padding: 5px 12px 5px 6px;
+            border-radius: 999px;
+            font-size: 0.82rem;
+            color: #334155;
+        }
+        .user-avatar {
+            width: 26px;
+            height: 26px;
+            border-radius: 999px;
+            background: linear-gradient(135deg, #2563eb, #4f46e5);
+            color: #fff;
+            font-weight: 700;
+            font-size: 0.74rem;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        /* Modern Surface & Components */
+        .card {
+            border-radius: var(--cp-radius);
+            border: 1px solid var(--cp-border);
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03), 0 10px 24px -16px rgba(15, 23, 42, 0.14);
+            background: var(--cp-surface);
+            overflow: hidden;
+        }
+        .card-header {
+            background: #ffffff;
+            padding: 14px 20px;
+            font-weight: 600;
+            font-size: 0.94rem;
+            border-bottom: 1px solid var(--cp-border);
+        }
+        .table thead th {
+            font-size: 0.73rem;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: var(--cp-muted);
+            font-weight: 700;
+            background-color: #f8fafc;
+            border-bottom: 1px solid var(--cp-border);
+            padding-top: 11px;
+            padding-bottom: 11px;
+        }
+        .table > :not(caption) > * > * {
+            border-bottom-color: #f1f5f9;
+            padding-top: 0.72rem;
+            padding-bottom: 0.72rem;
+        }
+        .table-hover > tbody > tr:hover > * {
+            background-color: #f8fbff;
+        }
+        .form-control, .form-select {
+            border-radius: 9px;
+            border-color: #d7e0ec;
+            font-size: 0.9rem;
+        }
+        .form-control:focus, .form-select:focus {
+            border-color: var(--cp-primary);
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+        }
+        .btn {
+            border-radius: 9px;
+            font-weight: 600;
+            font-size: 0.86rem;
+            transition: all 0.16s ease;
+        }
+        .btn-sm {
+            border-radius: 7px;
+            font-size: 0.8rem;
+        }
+        .btn-primary {
+            background-color: var(--cp-primary);
+            border-color: var(--cp-primary);
+        }
+        .btn-primary:hover {
+            background-color: var(--cp-primary-hover);
+            border-color: var(--cp-primary-hover);
+        }
+        .alert {
+            border-radius: 11px;
+            border: 1px solid transparent;
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+        }
+        .modal-content {
+            border-radius: 16px;
+            border: 1px solid var(--cp-border);
+            box-shadow: 0 20px 45px rgba(15, 23, 42, 0.18);
+        }
+        .nav-tabs .nav-link {
+            border-radius: 10px 10px 0 0;
+            color: var(--cp-muted);
+            font-weight: 600;
+        }
+        .nav-tabs .nav-link.active {
+            color: var(--cp-primary);
+            border-color: var(--cp-border) var(--cp-border) #fff;
+        }
+
+        .stat-card {
+            background: #ffffff;
+            border-radius: var(--cp-radius);
+            padding: 20px 22px;
+            text-align: left;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 10px 24px -16px rgba(15, 23, 42, 0.14);
+            border: 1px solid var(--cp-border);
+            transition: transform 0.2s ease, box-shadow 0.2s ease;
+        }
+        .stat-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 12px 28px -14px rgba(15, 23, 42, 0.18);
+        }
+        .stat-card-icon {
+            width: 40px;
+            height: 40px;
+            border-radius: 11px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.05rem;
+            margin-bottom: 12px;
+        }
+        .stat-card h3 {
+            margin: 0;
+            font-size: 0.74rem;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: var(--cp-muted);
+            font-weight: 700;
+        }
+        .stat-card p {
+            margin: 6px 0 0;
+            color: var(--cp-text);
+            font-size: 1.32rem;
+            font-weight: 800;
+            letter-spacing: -0.02em;
+        }
+        .progress-bar-custom {
+            height: 7px;
+            border-radius: 999px;
+            background: #eef2f7;
+            margin-top: 14px;
+            overflow: hidden;
+        }
+        .progress-bar-fill {
+            height: 100%;
+            border-radius: 999px;
+            background: linear-gradient(90deg, #3b82f6, #2563eb);
+            transition: width 0.6s ease;
+        }
+
+        @media (max-width: 991.98px) {
+            .sidebar {
+                transform: translateX(-100%);
+            }
+            .sidebar.open {
+                transform: translateX(0);
+            }
+            .main-content {
+                margin-left: 0;
+                padding: 16px 16px 28px;
+            }
+        }
     </style>
     {% block extra_head %}{% endblock %}
 </head>
 <body>
-    <div class="sidebar">
-        <div class="sidebar-brand text-center">
-            <img src="{{ url_for('static', filename='logo.png') }}" alt="Lite cPanel" style="width: 130px; mix-blend-mode: screen;">
+    {% set ep = request.endpoint or '' %}
+    {% set active_tab_arg = request.args.get('tab', '') %}
+    <div class="sidebar-backdrop" id="sidebarBackdrop" onclick="toggleMobileSidebar(false)"></div>
+
+    <nav class="sidebar" id="mainSidebar" aria-label="Main Navigation">
+        <div class="sidebar-brand">
+            <a href="{{ url_for('dashboard.dashboard') }}" class="p-0 m-0 bg-transparent shadow-none">
+                <span class="sidebar-logo-wrap">
+                    <img src="{{ url_for('static', filename='logo.png') }}" alt="Lite cPanel" style="width: 124px; height: auto; display: block;">
+                </span>
+            </a>
+            <span class="sidebar-role-pill">
+                {% if session.get('role') == 'admin' %}
+                    <i class="fas fa-crown me-1"></i>Root Panel
+                {% else %}
+                    <i class="fas fa-cube me-1"></i>Control Panel
+                {% endif %}
+            </span>
         </div>
-        <a href="{{ url_for('dashboard.dashboard') }}"><i class="fas fa-tachometer-alt"></i> Dashboard</a>
-        <a href="{{ url_for('dashboard.traffic_monitor') }}"><i class="fas fa-chart-line text-success"></i> Traffic Monitor</a>
-        <a href="{{ url_for('domains.domains') }}"><i class="fas fa-globe"></i> Domains</a>
-        <a href="{{ url_for('dns.dns_manager') }}"><i class="fas fa-network-wired text-info"></i> DNS Manager</a>
-        <a href="{{ url_for('php.php_manager') }}"><i class="fab fa-php text-info"></i> Multi-PHP Manager</a>
-        <a href="{{ url_for('nextjs.nextjs') }}"><i class="fab fa-react text-info"></i> Next.js Apps</a>
-        <a href="{{ url_for('nextjs.process_manager') }}"><i class="fas fa-tasks text-warning"></i> Process Manager</a>
-        <a href="{{ url_for('docker.docker_route') }}"><i class="fab fa-docker text-primary"></i> Docker</a>
-        <a href="{{ url_for('databases.databases') }}"><i class="fas fa-database"></i> Databases</a>
-        
-        <a href="{{ url_for('databases.mongodb_route') }}"><i class="fas fa-leaf text-success"></i> MongoDB</a>
-        
-        <a href="{{ url_for('filemanager.filemanager_route') }}"><i class="fas fa-folder-tree"></i> File Manager</a>
-        <a href="{{ url_for('filemanager.ftp') }}"><i class="fas fa-folder-open"></i> FTP Accounts</a>
-        <a href="{{ url_for('wordpress.wordpress') }}"><i class="fab fa-wordpress"></i> WordPress</a>
-        <a href="{{ url_for('system.cron') }}"><i class="fas fa-clock"></i> Cron Jobs</a>
-        
+
+        <div class="sidebar-section">Overview</div>
+        <a href="{{ url_for('dashboard.dashboard') }}" class="{{ 'active' if ep == 'dashboard.dashboard' else '' }}">
+            <i class="fas fa-th-large"></i> Dashboard
+        </a>
+        <a href="{{ url_for('dashboard.traffic_monitor') }}" class="{{ 'active' if ep in ('dashboard.traffic_monitor', 'dashboard.traffic_report') else '' }}">
+            <i class="fas fa-chart-line text-success"></i> Traffic Monitor
+        </a>
+
+        <div class="sidebar-section">Web &amp; Domains</div>
+        <a href="{{ url_for('domains.domains') }}" class="{{ 'active' if ep.startswith('domains.') else '' }}">
+            <i class="fas fa-globe text-primary"></i> Domains
+        </a>
+        <a href="{{ url_for('dns.dns_manager') }}" class="{{ 'active' if ep.startswith('dns.') and active_tab_arg != 'nameservers' else '' }}">
+            <i class="fas fa-network-wired text-info"></i> DNS Manager
+        </a>
+        <a href="{{ url_for('php.php_manager') }}" class="{{ 'active' if ep.startswith('php.') else '' }}">
+            <i class="fab fa-php text-info"></i> Multi-PHP Manager
+        </a>
+
+        <div class="sidebar-section">Apps &amp; Runtimes</div>
+        <a href="{{ url_for('nextjs.nextjs') }}" class="{{ 'active' if ep == 'nextjs.nextjs' else '' }}">
+            <i class="fab fa-react text-info"></i> Next.js Apps
+        </a>
+        <a href="{{ url_for('nextjs.process_manager') }}" class="{{ 'active' if ep == 'nextjs.process_manager' else '' }}">
+            <i class="fas fa-tasks text-warning"></i> Process Manager
+        </a>
+        <a href="{{ url_for('docker.docker_route') }}" class="{{ 'active' if ep.startswith('docker.') else '' }}">
+            <i class="fab fa-docker text-primary"></i> Docker
+        </a>
+        <a href="{{ url_for('wordpress.wordpress') }}" class="{{ 'active' if ep.startswith('wordpress.') else '' }}">
+            <i class="fab fa-wordpress text-info"></i> WordPress
+        </a>
+
+        <div class="sidebar-section">Databases</div>
+        <a href="{{ url_for('databases.databases') }}" class="{{ 'active' if ep == 'databases.databases' else '' }}">
+            <i class="fas fa-database text-primary"></i> Databases
+        </a>
+        <a href="{{ url_for('databases.mongodb_route') }}" class="{{ 'active' if ep == 'databases.mongodb_route' else '' }}">
+            <i class="fas fa-leaf text-success"></i> MongoDB
+        </a>
+
+        <div class="sidebar-section">Files &amp; Automation</div>
+        <a href="{{ url_for('filemanager.filemanager_route') }}" class="{{ 'active' if ep == 'filemanager.filemanager_route' else '' }}">
+            <i class="fas fa-folder-tree text-warning"></i> File Manager
+        </a>
+        <a href="{{ url_for('filemanager.ftp') }}" class="{{ 'active' if ep == 'filemanager.ftp' else '' }}">
+            <i class="fas fa-folder-open text-info"></i> FTP Accounts
+        </a>
+        <a href="{{ url_for('system.cron') }}" class="{{ 'active' if ep == 'system.cron' else '' }}">
+            <i class="fas fa-clock text-secondary"></i> Cron Jobs
+        </a>
+
         {% if session.get('role') == 'admin' %}
-        <a href="{{ url_for('system.backups') }}"><i class="fas fa-cloud-upload-alt"></i> Backups</a>
-        <a href="{{ url_for('system.firewall') }}"><i class="fas fa-shield-alt"></i> Firewall</a>
-        <a href="{{ url_for('system.modsecurity') }}"><i class="fas fa-user-shield"></i> ModSecurity</a>
-        <a href="{{ url_for('system.terminal') }}"><i class="fas fa-terminal"></i> Terminal</a>
-        <a href="{{ url_for('system.settings') }}"><i class="fas fa-cogs"></i> Settings</a>
-        <div style="border-top: 1px solid rgba(255,255,255,0.05); margin: 15px 0;"></div>
-        <a href="{{ url_for('admin.admin_plans') }}"><i class="fas fa-list-alt text-warning"></i> Hosting Plans</a>
-        <a href="{{ url_for('admin.admin_users') }}"><i class="fas fa-users text-primary"></i> Manage Users</a>
-        <a href="{{ url_for('admin.admin_isolation') }}"><i class="fas fa-user-lock text-success"></i> User Isolation</a>
-        <a href="{{ url_for('dns.dns_manager', tab='nameservers') }}"><i class="fas fa-sitemap text-info"></i> Nameservers (NS)</a>
+        <div class="sidebar-section">Server Admin</div>
+        <a href="{{ url_for('admin.admin_users') }}" class="{{ 'active' if ep == 'admin.admin_users' else '' }}">
+            <i class="fas fa-users text-primary"></i> Manage Users
+        </a>
+        <a href="{{ url_for('admin.admin_plans') }}" class="{{ 'active' if ep == 'admin.admin_plans' else '' }}">
+            <i class="fas fa-list-alt text-warning"></i> Hosting Plans
+        </a>
+        <a href="{{ url_for('admin.admin_isolation') }}" class="{{ 'active' if ep == 'admin.admin_isolation' else '' }}">
+            <i class="fas fa-user-lock text-success"></i> User Isolation
+        </a>
+        <a href="{{ url_for('dns.dns_manager', tab='nameservers') }}" class="{{ 'active' if ep.startswith('dns.') and active_tab_arg == 'nameservers' else '' }}">
+            <i class="fas fa-sitemap text-info"></i> Nameservers (NS)
+        </a>
+        <a href="{{ url_for('system.backups') }}" class="{{ 'active' if ep == 'system.backups' else '' }}">
+            <i class="fas fa-cloud-upload-alt"></i> Backups
+        </a>
+        <a href="{{ url_for('system.firewall') }}" class="{{ 'active' if ep == 'system.firewall' else '' }}">
+            <i class="fas fa-shield-alt"></i> Firewall
+        </a>
+        <a href="{{ url_for('system.modsecurity') }}" class="{{ 'active' if ep == 'system.modsecurity' else '' }}">
+            <i class="fas fa-user-shield"></i> ModSecurity
+        </a>
+        <a href="{{ url_for('system.terminal') }}" class="{{ 'active' if ep == 'system.terminal' else '' }}">
+            <i class="fas fa-terminal"></i> Terminal
+        </a>
+        <a href="{{ url_for('system.settings') }}" class="{{ 'active' if ep == 'system.settings' else '' }}">
+            <i class="fas fa-cogs"></i> Settings
+        </a>
         {% endif %}
-        <a href="{{ url_for('auth.account_password') }}"><i class="fas fa-key text-warning"></i> Change Password</a>
-        <a href="{{ url_for('auth.logout') }}"><i class="fas fa-sign-out-alt"></i> Logout</a>
-    </div>
+
+        <div class="sidebar-section">Account</div>
+        <a href="{{ url_for('auth.account_password') }}" class="{{ 'active' if ep == 'auth.account_password' else '' }}">
+            <i class="fas fa-key text-warning"></i> Change Password
+        </a>
+        <a href="{{ url_for('auth.logout') }}">
+            <i class="fas fa-sign-out-alt text-danger"></i> Logout
+        </a>
+    </nav>
 
     <div class="main-content">
         <div class="header">
-            <h4 class="m-0">{% block header_title %}Dashboard{% endblock %}</h4>
             <div class="d-flex align-items-center gap-3">
-                <div class="small text-muted">User: <strong>{{ session['username'] }}</strong></div>
-                <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#selfChangePasswordModal" title="Change My Password">
-                    <i class="fas fa-key me-1"></i>Change Password
+                <button type="button" class="btn btn-sm btn-outline-secondary d-lg-none" onclick="toggleMobileSidebar()" aria-label="Toggle Menu">
+                    <i class="fas fa-bars"></i>
+                </button>
+                <h4 class="m-0">{% block header_title %}Dashboard{% endblock %}</h4>
+            </div>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <span class="user-chip">
+                    <span class="user-avatar">{{ (session.get('username') or 'U')[0]|upper }}</span>
+                    <span><strong>{{ session.get('username') }}</strong></span>
+                    {% if session.get('role') == 'admin' %}
+                        <span class="badge bg-dark-subtle text-dark border" style="font-size: 0.68rem;">Admin</span>
+                    {% endif %}
+                </span>
+                <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#selfChangePasswordModal" title="Change My Password">
+                    <i class="fas fa-key me-1"></i>Password
                 </button>
             </div>
         </div>
@@ -344,6 +683,15 @@
             setPasswordInputVisibility(document.getElementById('selfNewPassword'), false);
             setPasswordInputVisibility(document.getElementById('selfConfirmPassword'), false);
         });
+    }
+
+    function toggleMobileSidebar(forceState) {
+        const sb = document.getElementById('mainSidebar');
+        const bd = document.getElementById('sidebarBackdrop');
+        if (!sb || !bd) return;
+        const open = typeof forceState === 'boolean' ? forceState : !sb.classList.contains('open');
+        sb.classList.toggle('open', open);
+        bd.classList.toggle('show', open);
     }
     </script>
     {% block extra_scripts %}{% endblock %}
