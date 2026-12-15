@@ -2,9 +2,9 @@
 
 ## 15.12.2026 (File Manager Security Fixes, UI Fixes & Copy/Move Support)
 
-1. **Copy & Move Files/Folders**:
-   - Added `copy_entries`, `move_entries`, and `list_subdirs` in `filemanager_mgr.py` with overwrite control, self/subdirectory recursion prevention, and shared-user ownership preservation.
-   - Added `copy`, `move`, and `/filemanager/dirs` endpoints in `routes_filemanager.py` plus toolbar bulk **Copy**/**Move**, per-row **Copy**/**Move** actions, and an interactive destination folder browser modal in `filemanager.html`.
+1. **Copy, Move & Bulk Delete Files/Folders**:
+   - Added `copy_entries`, `move_entries`, `delete_entries`, and `list_subdirs` in `filemanager_mgr.py` with overwrite control, self/subdirectory recursion prevention, and shared-user ownership preservation.
+   - Added `copy`, `move`, `bulk_delete`, and `/filemanager/dirs` endpoints in `routes_filemanager.py` plus toolbar bulk **Copy**/**Move**/**Delete**, per-row **Copy**/**Move** actions, and an interactive destination folder browser modal in `filemanager.html`.
 2. **File Manager Path Safety, Ownership & Bug Fixes**:
    - Added **Owner : Group** column in `filemanager.html` (`list_dir` in `filemanager_mgr.py`), content-based text vs. binary file detection in `read_file`, path-aware auto-ownership (`infer_home_owner_username` / `_get_session_uid_gid`), and a **Fix Permissions & Ownership** modal (`fix_access_entries` / `chown_entries`): shared users automatically apply ownership to their own detected account without entering username/group, with preset (`755/644`, `770/660`, `700/600`, or keep) and 3-digit custom octal `chmod` options, while admins can also specify target user/group.
    - Replaced prefix-based `startswith` checks in `_safe_path` with `os.path.commonpath` containment to prevent username prefix collisions, hardened `get_root_dir` to fail closed on invalid usernames, and prevented deleting/renaming root directories or following symlinks on delete.

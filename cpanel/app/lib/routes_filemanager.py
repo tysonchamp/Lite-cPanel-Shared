@@ -6,7 +6,7 @@ import os
 
 from filemanager_mgr import (
     get_root_dir, create_folder, save_upload, compress_entries,
-    decompress_entry, rename_entry, delete_entry, write_file,
+    decompress_entry, rename_entry, delete_entry, delete_entries, write_file,
     list_dir, list_subdirs, copy_entries, move_entries, fix_access_entries,
     infer_home_owner_username, is_www_data_in_group, is_archive, read_file, _safe_path,
 )
@@ -91,6 +91,13 @@ def filemanager_route():
 
         elif action == 'delete':
             ok, msg = delete_entry(request.form.get('path', ''))
+            flash(msg, 'success' if ok else 'danger')
+            return redirect(url_for('filemanager.filemanager_route') + f'?path={quote(redirect_path)}')
+
+        elif action == 'bulk_delete':
+            source_dir = request.form.get('source_dir') or path
+            names = request.form.getlist('names')
+            ok, msg = delete_entries(source_dir, names)
             flash(msg, 'success' if ok else 'danger')
             return redirect(url_for('filemanager.filemanager_route') + f'?path={quote(redirect_path)}')
 

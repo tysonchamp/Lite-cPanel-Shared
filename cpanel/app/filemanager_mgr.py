@@ -348,6 +348,34 @@ def delete_entry(path):
         return False, str(e)
 
 
+def delete_entries(source_dir, names):
+    """Bulk delete selected files, symlinks, or folders inside source_dir."""
+    safe_src_dir = _safe_path(source_dir)
+    if not safe_src_dir or not os.path.isdir(safe_src_dir):
+        return False, "Invalid directory."
+    if not names:
+        return False, "No items selected for deletion."
+
+    deleted = 0
+    errors = []
+    for name in names:
+        if not _validate_entry_name(name):
+            errors.append(f"{name}: invalid name")
+            continue
+        target = os.path.join(safe_src_dir, name)
+        ok, msg = delete_entry(target)
+        if ok:
+            deleted += 1
+        else:
+            errors.append(f"{name}: {msg}")
+
+    if errors:
+        prefix = f"Deleted {deleted} item(s). " if deleted else ""
+        return False, prefix + "Errors: " + "; ".join(errors[:5])
+    label = "item" if deleted == 1 else "items"
+    return True, f"Deleted {deleted} {label} successfully."
+
+
 def save_upload(parent, file_storage):
     """Save an uploaded file into parent."""
     safe_parent = _safe_path(parent)

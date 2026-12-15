@@ -62,6 +62,8 @@
         class="fas fa-file-archive me-1"></i> Compress</button>
     <button class="btn btn-sm btn-outline-primary" id="chownBtn" onclick="showBulkChownModal()" disabled title="Fix Permissions &amp; Ownership"><i
         class="fas fa-shield-alt me-1"></i> {% if is_admin %}Owner / Perms{% else %}Fix Permissions{% endif %}</button>
+    <button class="btn btn-sm btn-outline-danger" id="bulkDeleteBtn" onclick="confirmBulkDelete()" disabled title="Delete Selected"><i
+        class="fas fa-trash me-1"></i> Delete</button>
     <a href="{{ url_for('filemanager.filemanager_route') }}?path={{ parent_path|urlencode }}"
       class="btn btn-sm btn-outline-secondary {% if current_path == root_dir %}disabled{% endif %}">
       <i class="fas fa-arrow-up me-1"></i> Up
@@ -88,9 +90,7 @@
           {% for e in entries %}
           <tr>
             <td>
-              {% if not e.is_link %}
               <input type="checkbox" class="row-check" value="{{ e.name }}">
-              {% endif %}
             </td>
             <td>
               {% if e.is_dir %}
@@ -117,29 +117,38 @@
                 {% if not e.is_dir and not e.is_link %}
                 <a href="{{ url_for('filemanager.filemanager_download') }}?path={{ e.path|urlencode }}"
                   class="btn btn-sm btn-outline-secondary" title="Download"><i class="fas fa-download"></i></a>
-                <button class="btn btn-sm btn-outline-primary" onclick="openEditor({{ e.path|tojson }}, {{ e.name|tojson }})"
+                <button type="button" class="btn btn-sm btn-outline-primary"
+                  data-path="{{ e.path }}" data-name="{{ e.name }}"
+                  onclick="openEditor(this.dataset.path, this.dataset.name)"
                   title="Edit"><i class="fas fa-edit"></i></button>
                 {% if e.is_archive %}
-                <button class="btn btn-sm btn-outline-info" onclick="confirmExtract({{ e.path|tojson }}, {{ e.name|tojson }})"
+                <button type="button" class="btn btn-sm btn-outline-info"
+                  data-path="{{ e.path }}" data-name="{{ e.name }}"
+                  onclick="confirmExtract(this.dataset.path, this.dataset.name)"
                   title="Extract"><i class="fas fa-box-open"></i></button>
                 {% endif %}
                 {% endif %}
                 {% if not e.is_link %}
-                <button class="btn btn-sm btn-outline-info"
-                  onclick="showTransferModal('copy', [{{ e.name|tojson }}])" title="Copy"><i
+                <button type="button" class="btn btn-sm btn-outline-info"
+                  data-name="{{ e.name }}"
+                  onclick="showTransferModal('copy', [this.dataset.name])" title="Copy"><i
                     class="fas fa-copy"></i></button>
-                <button class="btn btn-sm btn-outline-secondary"
-                  onclick="showTransferModal('move', [{{ e.name|tojson }}])" title="Move"><i
+                <button type="button" class="btn btn-sm btn-outline-secondary"
+                  data-name="{{ e.name }}"
+                  onclick="showTransferModal('move', [this.dataset.name])" title="Move"><i
                     class="fas fa-arrows-alt"></i></button>
-                <button class="btn btn-sm btn-outline-primary"
-                  onclick="showChownModal([{{ e.name|tojson }}], {{ e.owner|tojson }}, {{ e.group|tojson }})" title="Fix Permissions &amp; Ownership"><i
+                <button type="button" class="btn btn-sm btn-outline-primary"
+                  data-name="{{ e.name }}" data-owner="{{ e.owner }}" data-group="{{ e.group }}"
+                  onclick="showChownModal([this.dataset.name], this.dataset.owner, this.dataset.group)" title="Fix Permissions &amp; Ownership"><i
                     class="fas {% if is_admin %}fa-user-cog{% else %}fa-shield-alt{% endif %}"></i></button>
-                <button class="btn btn-sm btn-outline-warning"
-                  onclick="showRenameModal({{ e.path|tojson }}, {{ e.name|tojson }})" title="Rename"><i
+                <button type="button" class="btn btn-sm btn-outline-warning"
+                  data-path="{{ e.path }}" data-name="{{ e.name }}"
+                  onclick="showRenameModal(this.dataset.path, this.dataset.name)" title="Rename"><i
                     class="fas fa-pen"></i></button>
                 {% endif %}
-                <button class="btn btn-sm btn-outline-danger"
-                  onclick="confirmDelete({{ e.path|tojson }}, {{ e.name|tojson }})" title="Delete"><i
+                <button type="button" class="btn btn-sm btn-outline-danger"
+                  data-path="{{ e.path }}" data-name="{{ e.name }}"
+                  onclick="confirmDelete(this.dataset.path, this.dataset.name)" title="Delete"><i
                     class="fas fa-trash"></i></button>
               </div>
             </td>
@@ -400,6 +409,15 @@
   <input type="hidden" name="redirect_path" value="{{ current_path }}">
 </form>
 
+<!-- Bulk Delete Form (hidden) -->
+<form method="POST" action="{{ url_for('filemanager.filemanager_route') }}" id="bulkDeleteForm">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="action" value="bulk_delete">
+  <input type="hidden" name="source_dir" value="{{ current_path }}">
+  <input type="hidden" name="redirect_path" value="{{ current_path }}">
+  <div id="bulkDeleteNamesContainer"></div>
+</form>
+
 <!-- Extract Form (hidden) -->
 <form method="POST" action="{{ url_for('filemanager.filemanager_route') }}" id="extractForm">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -461,6 +479,8 @@
     document.getElementById('moveBtn').disabled = !any;
     const chownBtn = document.getElementById('chownBtn');
     if (chownBtn) chownBtn.disabled = !any;
+    const bulkDeleteBtn = document.getElementById('bulkDeleteBtn');
+    if (bulkDeleteBtn) bulkDeleteBtn.disabled = !any;
   }
 
   function appendHiddenNames(container, names) {
@@ -608,6 +628,15 @@
     if (!confirm('Delete "' + name + '"? This cannot be undone.')) return;
     document.getElementById('deletePath').value = path;
     document.getElementById('deleteForm').submit();
+  }
+
+  function confirmBulkDelete() {
+    const checked = getSelectedNames();
+    if (!checked.length) return;
+    const preview = checked.slice(0, 5).join(', ') + (checked.length > 5 ? ` (+${checked.length - 5} more)` : '');
+    if (!confirm(`Delete ${checked.length} selected item(s) (${preview})? This cannot be undone.`)) return;
+    appendHiddenNames(document.getElementById('bulkDeleteNamesContainer'), checked);
+    document.getElementById('bulkDeleteForm').submit();
   }
 
   function confirmExtract(path, name) {
