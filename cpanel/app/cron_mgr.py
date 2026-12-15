@@ -1,6 +1,35 @@
 import subprocess
 import os
 import random
+import re
+
+
+def _is_isolated_user(username):
+    if not username:
+        return False
+    try:
+        import isolation_mgr
+        return isolation_mgr.is_user_isolated(username)
+    except Exception:
+        return False
+
+
+def _validate_cron_inputs(schedule, command):
+    if not schedule or not command or not isinstance(schedule, str) or not isinstance(command, str):
+        return False, "Schedule and command cannot be empty."
+    if any(ch in schedule for ch in ("\n", "\r", "\x00")) or any(ch in command for ch in ("\n", "\r", "\x00")):
+        return False, "Schedule and command must not contain newlines or control characters."
+    sched = schedule.strip()
+    if sched.startswith('@'):
+        if sched.lower() not in ('@hourly', '@daily', '@midnight', '@weekly', '@monthly', '@yearly', '@annually', '@reboot'):
+            return False, f"Unsupported cron macro '{sched}'."
+    else:
+        fields = sched.split()
+        if len(fields) != 5 or not all(re.fullmatch(r"[0-9a-zA-Z*,/-]+", f) for f in fields):
+            return False, "Schedule must be a valid 5-field cron expression."
+    if not command.strip():
+        return False, "Command cannot be empty."
+    return True, ""
 
 def get_raw_crontab(username=None):
     """Retrieve the raw crontab contents as a list of lines."""
@@ -30,7 +59,11 @@ def write_raw_crontab(lines, username=None):
         return False
 
 def get_cron_jobs(username=None):
-    """Parse the crontab into a structured list of dictionaries."""
+    """Parse the crontab (or sandboxed systemd timers when isolated) into structured dicts."""
+    if _is_isolated_user(username):
+        import isolation_mgr
+        return isolation_mgr.list_user_cron_jobs(username)
+
     lines = get_raw_crontab(username)
     jobs = []
     
@@ -69,13 +102,16 @@ def get_cron_jobs(username=None):
     return jobs
 
 def add_cron_job(schedule, command, username=None):
-    """Add a new cron job to the end of the crontab."""
+    """Add a new cron job (sandboxed systemd timer if isolated, else system crontab)."""
+    ok_v, err_v = _validate_cron_inputs(schedule, command)
+    if not ok_v:
+        return False, err_v
+
+    if _is_isolated_user(username):
+        import isolation_mgr
+        return isolation_mgr.provision_user_cron_job(username, schedule, command)
+
     lines = get_raw_crontab(username)
-    
-    # Simple validation
-    if not schedule or not command:
-        return False, "Schedule and command cannot be empty."
-        
     new_job = f"{schedule.strip()} {command.strip()}"
     lines.append(new_job)
     
@@ -84,7 +120,11 @@ def add_cron_job(schedule, command, username=None):
     return False, "Failed to add cron job to system."
 
 def delete_cron_job(index, username=None):
-    """Delete a cron job by its original line index."""
+    """Delete a cron job by its ID or line index."""
+    if _is_isolated_user(username):
+        import isolation_mgr
+        return isolation_mgr.remove_user_cron_job(index, username)
+
     try:
         index = int(index)
     except ValueError:

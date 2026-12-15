@@ -52,7 +52,14 @@ def cron():
         return redirect(url_for('system.cron'))
 
     cron_jobs = get_cron_jobs(target_user)
-    return render_template('cron.html', cron_jobs=cron_jobs)
+    is_isolated_cron = False
+    if target_user:
+        try:
+            import isolation_mgr
+            is_isolated_cron = isolation_mgr.is_user_isolated(target_user)
+        except Exception:
+            pass
+    return render_template('cron.html', cron_jobs=cron_jobs, is_isolated_cron=is_isolated_cron)
 
 @system_bp.route('/backups', methods=['GET', 'POST'])
 @login_required

@@ -6,6 +6,7 @@ import logging
 import os
 import pwd
 import re
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -68,6 +69,19 @@ def _ensure_isolation_tables(conn):
         CREATE TABLE IF NOT EXISTS isolation_settings (
             key TEXT PRIMARY KEY,
             value TEXT
+        )
+        """
+    )
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_cron_jobs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL,
+            schedule TEXT NOT NULL,
+            calendar_spec TEXT NOT NULL,
+            command TEXT NOT NULL,
+            unit_base TEXT UNIQUE NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
         """
     )
@@ -895,6 +909,359 @@ def list_user_nextjs_services(username=None):
     return services
 
 
+_CRON_MACROS = {
+    "@hourly": "hourly",
+    "@daily": "daily",
+    "@midnight": "daily",
+    "@weekly": "weekly",
+    "@monthly": "monthly",
+    "@yearly": "yearly",
+    "@annually": "yearly",
+    "@reboot": "@reboot",
+}
+_DOW_MAP = {
+    "0": "Sun", "7": "Sun", "sun": "Sun",
+    "1": "Mon", "mon": "Mon",
+    "2": "Tue", "tue": "Tue",
+    "3": "Wed", "wed": "Wed",
+    "4": "Thu", "thu": "Thu",
+    "5": "Fri", "fri": "Fri",
+    "6": "Sat", "sat": "Sat",
+}
+
+
+def _convert_cron_token(token, default_step_base, is_dow=False):
+    tok = token.strip()
+    if tok == "*":
+        return "*"
+    if "/" in tok:
+        base_part, step_part = tok.split("/", 1)
+        if not step_part.isdigit() or int(step_part) <= 0:
+            raise ValueError(f"Invalid step '{token}'")
+        if base_part == "*":
+            return f"{default_step_base}/{int(step_part)}"
+        converted_base = _convert_cron_token(base_part, default_step_base, is_dow=is_dow)
+        return f"{converted_base}/{int(step_part)}"
+    if "-" in tok:
+        start_s, end_s = tok.split("-", 1)
+        a = _convert_cron_token(start_s, default_step_base, is_dow=is_dow)
+        b = _convert_cron_token(end_s, default_step_base, is_dow=is_dow)
+        return f"{a}..{b}"
+    if is_dow:
+        mapped = _DOW_MAP.get(tok.lower())
+        if not mapped:
+            raise ValueError(f"Invalid weekday '{token}'")
+        return mapped
+    if not tok.isdigit():
+        raise ValueError(f"Invalid cron field value '{token}'")
+    return str(int(tok))
+
+
+def _convert_cron_field(field, default_step_base, is_dow=False):
+    parts = [_convert_cron_token(p, default_step_base, is_dow=is_dow) for p in field.split(",")]
+    if "*" in parts and len(parts) > 1:
+        raise ValueError(f"Invalid wildcard combination '{field}'")
+    return ",".join(parts)
+
+
+def cron_to_systemd_calendar(schedule):
+    """Validate and convert a 5-field cron schedule (or @macro) to a systemd OnCalendar spec."""
+    if not schedule or not isinstance(schedule, str):
+        return False, "", "Schedule is required."
+    if any(ch in schedule for ch in ("\n", "\r", "\x00")):
+        return False, "", "Schedule contains invalid control characters."
+
+    raw = schedule.strip()
+    macro = _CRON_MACROS.get(raw.lower())
+    if macro:
+        return True, macro, ""
+
+    fields = raw.split()
+    if len(fields) != 5:
+        return False, "", "Schedule must be a 5-field cron expression or @macro."
+    for f in fields:
+        if not re.fullmatch(r"[0-9a-zA-Z*,/-]+", f):
+            return False, "", f"Invalid characters in schedule field '{f}'."
+
+    min_f, hour_f, dom_f, month_f, dow_f = fields
+    try:
+        min_s = _convert_cron_field(min_f, "0")
+        hour_s = _convert_cron_field(hour_f, "0")
+        dom_s = _convert_cron_field(dom_f, "1")
+        month_s = _convert_cron_field(month_f, "1")
+        dow_s = _convert_cron_field(dow_f, "0", is_dow=True) if dow_f != "*" else "*"
+    except ValueError as exc:
+        return False, "", str(exc)
+
+    dow_prefix = f"{dow_s} " if dow_s != "*" else ""
+    spec = f"{dow_prefix}*-{month_s}-{dom_s} {hour_s}:{min_s}:00"
+
+    analyzer = shutil.which("systemd-analyze")
+    if analyzer:
+        chk = subprocess.run([analyzer, "calendar", spec], capture_output=True, text=True)
+        if chk.returncode != 0:
+            return False, "", f"Unsupported cron schedule for systemd timer: {(chk.stderr or chk.stdout).strip()}"
+
+    return True, spec, ""
+
+
+def _write_user_cron_units(username, uid, unit_base, calendar_spec, command, plan_limits=None):
+    home_dir = f"/home/{username}"
+    tmp_dir = f"{home_dir}/tmp"
+    os.makedirs(tmp_dir, exist_ok=True)
+    os.chown(tmp_dir, uid, pwd.getpwnam(username).pw_gid)
+    os.chmod(tmp_dir, 0o700)
+
+    escaped_cmd = shlex.quote(command).replace("%", "%%")
+    svc_name = f"{unit_base}.service"
+    tmr_name = f"{unit_base}.timer"
+    svc_path = os.path.join(SYSTEMD_UNIT_DIR, svc_name)
+    tmr_path = os.path.join(SYSTEMD_UNIT_DIR, tmr_name)
+
+    svc_content = (
+        "[Unit]\n"
+        f"Description=Lite-cPanel Isolated Cron Job ({username})\n"
+        "After=network.target\n\n"
+        "[Service]\n"
+        "Type=oneshot\n"
+        f"User={username}\n"
+        f"Group={username}\n"
+        f"WorkingDirectory={home_dir}\n"
+        f"Environment=HOME={home_dir}\n"
+        "Environment=PATH=/usr/local/bin:/usr/bin:/bin\n"
+        f"ExecStart=/bin/sh -c {escaped_cmd}\n"
+        f"StandardOutput=append:{tmp_dir}/cron.log\n"
+        f"StandardError=append:{tmp_dir}/cron.log\n"
+        f"Slice=user-{uid}.slice\n"
+        "ProtectSystem=strict\n"
+        "ProtectHome=tmpfs\n"
+        f"BindPaths={home_dir}\n"
+        "BindReadOnlyPaths=/etc/ssl/certs /etc/resolv.conf /usr/share/php\n"
+        "InaccessiblePaths=/root /var/lib/lite-cpanel /etc/shadow /etc/mysql /etc/letsencrypt\n"
+        "PrivateTmp=yes\n"
+        "PrivateDevices=yes\n"
+        "ProtectKernelTunables=yes\n"
+        "ProtectKernelModules=yes\n"
+        "ProtectControlGroups=yes\n"
+        "ProtectProc=invisible\n"
+        "ProcSubset=pid\n"
+        "NoNewPrivileges=yes\n"
+        "CapabilityBoundingSet=\n"
+        "RestrictSUIDSGID=yes\n"
+        "LockPersonality=yes\n"
+        "RestrictRealtime=yes\n"
+    )
+
+    trigger_line = "OnBootSec=30s\n" if calendar_spec == "@reboot" else f"OnCalendar={calendar_spec}\nPersistent=true\n"
+    tmr_content = (
+        "[Unit]\n"
+        f"Description=Lite-cPanel Isolated Cron Timer ({username})\n\n"
+        "[Timer]\n"
+        f"{trigger_line}"
+        f"Unit={svc_name}\n\n"
+        "[Install]\n"
+        "WantedBy=timers.target\n"
+    )
+
+    os.makedirs(SYSTEMD_UNIT_DIR, exist_ok=True)
+    with open(svc_path, "w") as f:
+        f.write(svc_content)
+    with open(tmr_path, "w") as f:
+        f.write(tmr_content)
+
+    apply_user_cgroups(username, plan_limits=plan_limits)
+    if shutil.which("systemctl"):
+        subprocess.run(["systemctl", "daemon-reload"], capture_output=True, check=False)
+        res = subprocess.run(["systemctl", "enable", "--now", tmr_name], capture_output=True, text=True)
+        if res.returncode != 0:
+            return False, f"Failed to enable timer {tmr_name}: {(res.stderr or res.stdout).strip()}"
+    return True, tmr_name
+
+
+def provision_user_cron_job(username, schedule, command, plan_limits=None):
+    """Create a sandboxed systemd timer/service cron job for an isolated user."""
+    if not is_valid_target_username(username):
+        return False, "Invalid username."
+    if not command or not isinstance(command, str) or any(ch in command for ch in ("\n", "\r", "\x00")):
+        return False, "Cron command is invalid or contains control characters."
+
+    ok_cal, cal_spec, err_cal = cron_to_systemd_calendar(schedule)
+    if not ok_cal:
+        return False, err_cal
+
+    try:
+        pw = pwd.getpwnam(username)
+    except KeyError:
+        return False, f"System user '{username}' does not exist."
+
+    clean_sched = schedule.strip()
+    clean_cmd = command.strip()
+
+    conn = _db_conn()
+    cur = conn.cursor()
+    cur.execute(
+        """
+        INSERT INTO user_cron_jobs (username, schedule, calendar_spec, command, unit_base)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (username, clean_sched, cal_spec, clean_cmd, f"pending-{username}-{os.getpid()}"),
+    )
+    job_id = cur.lastrowid
+    unit_base = f"lite-cron-{_safe_service_token(username)}-{job_id}"
+    cur.execute("UPDATE user_cron_jobs SET unit_base = ? WHERE id = ?", (unit_base, job_id))
+    conn.commit()
+    conn.close()
+
+    ok_u, msg_u = _write_user_cron_units(username, pw.pw_uid, unit_base, cal_spec, clean_cmd, plan_limits=plan_limits)
+    if not ok_u:
+        conn = _db_conn()
+        conn.execute("DELETE FROM user_cron_jobs WHERE id = ?", (job_id,))
+        conn.commit()
+        conn.close()
+        return False, msg_u
+    return True, "Sandboxed cron job added successfully."
+
+
+def list_user_cron_jobs(username):
+    """Return isolated systemd cron jobs for username."""
+    if not username:
+        return []
+    conn = _db_conn()
+    rows = conn.execute(
+        "SELECT * FROM user_cron_jobs WHERE username = ? ORDER BY id ASC",
+        (username,),
+    ).fetchall()
+    conn.close()
+    jobs = []
+    for r in rows:
+        jobs.append({
+            "index": r["id"],
+            "line": f"{r['schedule']} {r['command']}",
+            "is_comment": False,
+            "schedule": r["schedule"],
+            "command": r["command"],
+            "calendar_spec": r["calendar_spec"],
+            "unit_base": r["unit_base"],
+            "isolated": True,
+        })
+    return jobs
+
+
+def remove_user_cron_job(job_id, username):
+    """Stop, disable, and delete a sandboxed cron job owned by username."""
+    try:
+        jid = int(job_id)
+    except (TypeError, ValueError):
+        return False, "Invalid job index."
+
+    conn = _db_conn()
+    row = conn.execute(
+        "SELECT * FROM user_cron_jobs WHERE id = ? AND username = ?",
+        (jid, username),
+    ).fetchone()
+    if not row:
+        conn.close()
+        return False, "Cron job not found."
+    unit_base = row["unit_base"]
+    conn.execute("DELETE FROM user_cron_jobs WHERE id = ? AND username = ?", (jid, username))
+    conn.commit()
+    conn.close()
+
+    for suffix in (".timer", ".service"):
+        uname = f"{unit_base}{suffix}"
+        if shutil.which("systemctl"):
+            subprocess.run(["systemctl", "disable", "--now", uname], capture_output=True, check=False)
+        upath = os.path.join(SYSTEMD_UNIT_DIR, uname)
+        if os.path.exists(upath):
+            try:
+                os.remove(upath)
+            except OSError:
+                pass
+    if shutil.which("systemctl"):
+        subprocess.run(["systemctl", "daemon-reload"], capture_output=True, check=False)
+    return True, "Sandboxed cron job deleted successfully."
+
+
+def cleanup_user_crons(username):
+    """Remove all sandboxed cron timers/services and DB rows for username."""
+    if not username:
+        return
+    conn = _db_conn()
+    rows = conn.execute("SELECT unit_base FROM user_cron_jobs WHERE username = ?", (username,)).fetchall()
+    conn.execute("DELETE FROM user_cron_jobs WHERE username = ?", (username,))
+    conn.commit()
+    conn.close()
+
+    bases = {r["unit_base"] for r in rows}
+    for upath in glob.glob(os.path.join(SYSTEMD_UNIT_DIR, f"lite-cron-{_safe_service_token(username)}-*")):
+        bases.add(os.path.splitext(os.path.basename(upath))[0])
+
+    for base in bases:
+        for suffix in (".timer", ".service"):
+            uname = f"{base}{suffix}"
+            if shutil.which("systemctl"):
+                subprocess.run(["systemctl", "disable", "--now", uname], capture_output=True, check=False)
+            p = os.path.join(SYSTEMD_UNIT_DIR, uname)
+            if os.path.exists(p):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+    if bases and shutil.which("systemctl"):
+        subprocess.run(["systemctl", "daemon-reload"], capture_output=True, check=False)
+
+
+def migrate_user_crons(username, plan_limits=None):
+    """Migrate existing crontab entries for username into sandboxed systemd cron jobs."""
+    res = subprocess.run(["crontab", "-u", username, "-l"], capture_output=True, text=True)
+    if res.returncode != 0 or not res.stdout.strip():
+        return 0, []
+
+    backup_dir = os.path.join(ISOLATION_BACKUPS_DIR, username)
+    os.makedirs(backup_dir, exist_ok=True)
+    cron_bak = os.path.join(backup_dir, "crontab.bak")
+    with open(cron_bak, "w") as f:
+        f.write(res.stdout)
+    os.chmod(cron_bak, 0o600)
+
+    migrated = 0
+    warnings = []
+    for raw_line in res.stdout.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", line):
+            continue
+        if line.startswith("@"):
+            parts = line.split(None, 1)
+            sched, cmd = (parts[0], parts[1]) if len(parts) == 2 else (None, None)
+        else:
+            parts = line.split(None, 5)
+            sched, cmd = (" ".join(parts[0:5]), parts[5]) if len(parts) == 6 else (None, None)
+        if not sched or not cmd:
+            continue
+        ok, msg = provision_user_cron_job(username, sched, cmd, plan_limits=plan_limits)
+        if ok:
+            migrated += 1
+        else:
+            warnings.append(f"Skipped cron '{line}': {msg}")
+
+    if not warnings:
+        subprocess.run(["crontab", "-u", username, "-r"], capture_output=True, text=True)
+    return migrated, warnings
+
+
+def revert_user_crons(username):
+    """Remove sandboxed cron timers and restore backed-up user crontab if present."""
+    cleanup_user_crons(username)
+    cron_bak = os.path.join(ISOLATION_BACKUPS_DIR, username, "crontab.bak")
+    if os.path.exists(cron_bak):
+        with open(cron_bak, "r") as f:
+            raw = f.read()
+        proc = subprocess.Popen(["crontab", "-u", username, "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc.communicate(input=raw.encode())
+        return True
+    return False
+
+
 def _get_user_all_domains(username, udata):
     domains = []
     if udata.get("main_domain"):
@@ -1115,10 +1482,16 @@ def migrate_user_isolation(username, strict_php=False):
         if r.returncode == 0:
             ftp_updated += 1
 
+    # 6. Migrate existing user crontab jobs into sandboxed systemd timers
+    cron_migrated, cron_warnings = migrate_user_crons(username, plan_limits=plan_limits)
+    for w in cron_warnings:
+        logging.warning("Cron isolation warning for %s: %s", username, w)
+
     set_user_isolation_record(username, isolated=True, strict_php=strict_php, mode="systemd")
     return True, (
         f"Isolated '{username}' ({len(sockets_by_domain)} PHP domain(s), "
-        f"{len(migrated_next)} Next.js app(s), {ftp_updated} FTP account(s), cgroups v2 active)."
+        f"{len(migrated_next)} Next.js app(s), {ftp_updated} FTP account(s), "
+        f"{cron_migrated} cron job(s), cgroups v2 active)."
     )
 
 
@@ -1151,6 +1524,7 @@ def revert_user_isolation(username):
     remove_user_php_fpm(username)
     for svc in list_user_nextjs_services(username=username):
         remove_user_nextjs_service(svc["name"])
+    revert_user_crons(username)
     remove_user_cgroups(username)
     set_user_isolation_record(username, isolated=False, strict_php=False, mode="legacy")
     return True, f"Reverted '{username}' from isolation ({restored} vhost config(s) restored)."
@@ -1184,6 +1558,7 @@ def cleanup_user_isolation(username):
     remove_user_php_fpm(username)
     for svc in list_user_nextjs_services(username=username):
         remove_user_nextjs_service(svc["name"])
+    cleanup_user_crons(username)
     remove_user_cgroups(username)
 
     for run_dir in (os.path.join(PHP_RUN_DIR, username), os.path.join(ISOLATION_BACKUPS_DIR, username)):
