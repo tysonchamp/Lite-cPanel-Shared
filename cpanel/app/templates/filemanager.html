@@ -428,32 +428,103 @@
 
 <!-- Editor Modal -->
 <div class="modal fade" id="editorModal" tabindex="-1" data-bs-backdrop="static">
-  <div class="modal-dialog modal-xl modal-dialog-scrollable">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable" id="editorModalDialog">
     <div class="modal-content">
-      <form method="POST" action="{{ url_for('filemanager.filemanager_route') }}">
+      <form method="POST" action="{{ url_for('filemanager.filemanager_route') }}" id="editorForm">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="action" value="save">
         <input type="hidden" name="redirect_path" value="{{ current_path }}">
         <input type="hidden" name="path" id="editorPath">
-        <div class="modal-header py-2">
-          <h6 class="modal-title"><i class="fas fa-file-code me-2"></i><span id="editorFilename"></span></h6>
-          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        <div class="modal-header py-2 bg-dark text-light border-secondary">
+          <div class="d-flex align-items-center gap-2 overflow-hidden">
+            <i class="fas fa-file-code text-info"></i>
+            <h6 class="modal-title mb-0 text-truncate" id="editorFilename"></h6>
+            <span class="badge bg-secondary font-monospace d-none d-md-inline" id="editorModeBadge">text</span>
+            <span class="badge bg-warning text-dark d-none" id="editorDirtyBadge">Unsaved</span>
+          </div>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div id="editorToolbar" class="bg-light border-bottom px-3 py-1 d-flex align-items-center gap-2 flex-wrap small" style="display:none !important;">
+          <div class="d-flex align-items-center gap-1">
+            <label class="text-muted mb-0" for="editorModeSelect">Syntax:</label>
+            <select id="editorModeSelect" class="form-select form-select-sm py-0" style="width:auto;" onchange="changeEditorMode(this.value)">
+              <option value="ace/mode/php">PHP</option>
+              <option value="ace/mode/javascript">JavaScript</option>
+              <option value="ace/mode/typescript">TypeScript</option>
+              <option value="ace/mode/jsx">JSX / React</option>
+              <option value="ace/mode/tsx">TSX</option>
+              <option value="ace/mode/html">HTML / Blade</option>
+              <option value="ace/mode/css">CSS</option>
+              <option value="ace/mode/scss">SCSS</option>
+              <option value="ace/mode/python">Python</option>
+              <option value="ace/mode/json">JSON</option>
+              <option value="ace/mode/yaml">YAML</option>
+              <option value="ace/mode/sql">SQL</option>
+              <option value="ace/mode/sh">Bash / .env</option>
+              <option value="ace/mode/nginx">Nginx</option>
+              <option value="ace/mode/apache_conf">Apache / .htaccess</option>
+              <option value="ace/mode/ini">INI / Conf</option>
+              <option value="ace/mode/xml">XML / SVG</option>
+              <option value="ace/mode/markdown">Markdown</option>
+              <option value="ace/mode/dockerfile">Dockerfile</option>
+              <option value="ace/mode/text">Plain Text</option>
+            </select>
+          </div>
+          <div class="d-flex align-items-center gap-1">
+            <label class="text-muted mb-0" for="editorThemeSelect">Theme:</label>
+            <select id="editorThemeSelect" class="form-select form-select-sm py-0" style="width:auto;" onchange="changeEditorTheme(this.value)">
+              <option value="ace/theme/tomorrow_night">Tomorrow Night (Dark)</option>
+              <option value="ace/theme/monokai">Monokai (Dark)</option>
+              <option value="ace/theme/dracula">Dracula (Dark)</option>
+              <option value="ace/theme/github">GitHub (Light)</option>
+              <option value="ace/theme/chrome">Chrome (Light)</option>
+            </select>
+          </div>
+          <div class="d-flex align-items-center gap-1">
+            <label class="text-muted mb-0" for="editorFontSelect">Size:</label>
+            <select id="editorFontSelect" class="form-select form-select-sm py-0" style="width:auto;" onchange="changeEditorFontSize(this.value)">
+              <option value="12">12px</option>
+              <option value="13">13px</option>
+              <option value="14" selected>14px</option>
+              <option value="16">16px</option>
+            </select>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" id="editorWrapBtn" onclick="toggleEditorWrap()" title="Toggle Word Wrap">
+            <i class="fas fa-align-left me-1"></i>Wrap
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="openEditorFind()" title="Find &amp; Replace (Ctrl+F / Ctrl+H)">
+            <i class="fas fa-search me-1"></i>Find
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 ms-auto" id="editorFullscreenBtn" onclick="toggleEditorFullscreen()" title="Toggle Fullscreen">
+            <i class="fas fa-expand"></i>
+          </button>
         </div>
         <div class="modal-body p-0">
           <div id="editorLoading" class="text-center py-5"><i class="fas fa-spinner fa-spin fa-2x text-muted"></i></div>
+          <div id="aceEditorContainer" style="display:none;height:65vh;width:100%;"></div>
           <textarea name="content" id="editorContent" class="form-control font-monospace"
-            style="display:none;height:65vh;resize:none;border-radius:0;border:none;font-size:13px;"></textarea>
+            style="display:none;height:65vh;resize:none;border-radius:0;border:none;font-size:13px;" spellcheck="false"></textarea>
           <div id="editorError" class="alert alert-danger m-3" style="display:none;"></div>
         </div>
-        <div class="modal-footer py-2">
-          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
-          <button type="submit" class="btn btn-primary btn-sm" id="editorSaveBtn" style="display:none;"><i
-              class="fas fa-save me-1"></i> Save</button>
+        <div class="modal-footer py-2 d-flex justify-content-between align-items-center">
+          <div class="small text-muted font-monospace d-flex align-items-center gap-3">
+            <span id="editorCursorPos">Ln 1, Col 1</span>
+            <span class="d-none d-sm-inline">Ctrl+S to save • Ctrl+F to find</span>
+          </div>
+          <div class="d-flex gap-2">
+            <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+            <button type="submit" class="btn btn-primary btn-sm" id="editorSaveBtn" style="display:none;"><i
+                class="fas fa-save me-1"></i> Save</button>
+          </div>
         </div>
       </form>
     </div>
   </div>
 </div>
+
+<script src="https://cdn.jsdelivr.net/npm/ace-builds@1.36.2/src-min-noconflict/ace.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/ace-builds@1.36.2/src-min-noconflict/ext-modelist.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/ace-builds@1.36.2/src-min-noconflict/ext-searchbox.js"></script>
 
 <script>
   const CURRENT_PATH = {{ current_path|tojson }};
@@ -645,13 +716,158 @@
     document.getElementById('extractForm').submit();
   }
 
+  let aceEditor = null;
+  let editorDirty = false;
+  let editorWrapEnabled = false;
+
+  if (typeof ace !== 'undefined') {
+    ace.config.set('basePath', 'https://cdn.jsdelivr.net/npm/ace-builds@1.36.2/src-min-noconflict');
+    ace.config.set('useWorker', false);
+  }
+
+  function detectAceMode(filePath, fileName) {
+    const lower = (fileName || '').toLowerCase();
+    const fullLower = (filePath || '').toLowerCase();
+    if (lower.startsWith('.env') || lower === '.npmrc' || lower === '.bashrc' || lower === '.profile') return 'ace/mode/sh';
+    if (lower === '.htaccess' || fullLower.includes('/apache2/sites-')) return 'ace/mode/apache_conf';
+    if (fullLower.includes('/nginx/sites-') || fullLower.includes('/nginx/conf.d/') || lower === 'nginx.conf') return 'ace/mode/nginx';
+    if (lower.endsWith('.blade.php')) return 'ace/mode/php';
+    if (lower.endsWith('.mjs') || lower.endsWith('.cjs')) return 'ace/mode/javascript';
+    if (lower.endsWith('.tsx')) return 'ace/mode/tsx';
+    if (lower.endsWith('.jsx')) return 'ace/mode/jsx';
+    if (lower.endsWith('.conf') || lower.endsWith('.cnf')) return 'ace/mode/ini';
+    if (lower.endsWith('.svg')) return 'ace/mode/xml';
+    if (typeof ace !== 'undefined') {
+      try {
+        const modelist = ace.require('ace/ext/modelist');
+        if (modelist) return modelist.getModeForPath(fileName).mode;
+      } catch (e) {}
+    }
+    return 'ace/mode/text';
+  }
+
+  function initAceEditorIfNeeded() {
+    if (aceEditor || typeof ace === 'undefined') return aceEditor;
+    aceEditor = ace.edit('aceEditorContainer');
+    const savedTheme = localStorage.getItem('litecpanel_editor_theme') || 'ace/theme/tomorrow_night';
+    const savedFont = localStorage.getItem('litecpanel_editor_fontsize') || '14';
+    aceEditor.setTheme(savedTheme);
+    aceEditor.setOptions({
+      fontSize: savedFont + 'px',
+      showPrintMargin: false,
+      enableBasicAutocompletion: false,
+      tabSize: 4,
+      useSoftTabs: true,
+      scrollPastEnd: 0.25,
+    });
+    aceEditor.session.setUseWorker(false);
+
+    const themeSel = document.getElementById('editorThemeSelect');
+    if (themeSel) themeSel.value = savedTheme;
+    const fontSel = document.getElementById('editorFontSelect');
+    if (fontSel) fontSel.value = savedFont;
+
+    aceEditor.session.on('change', function () {
+      document.getElementById('editorContent').value = aceEditor.getValue();
+      if (!editorDirty) {
+        editorDirty = true;
+        document.getElementById('editorDirtyBadge').classList.remove('d-none');
+      }
+    });
+
+    aceEditor.selection.on('changeCursor', function () {
+      const pos = aceEditor.getCursorPosition();
+      document.getElementById('editorCursorPos').textContent = `Ln ${pos.row + 1}, Col ${pos.column + 1}`;
+    });
+
+    aceEditor.commands.addCommand({
+      name: 'saveFile',
+      bindKey: { win: 'Ctrl-S', mac: 'Command-S' },
+      exec: function () {
+        const form = document.getElementById('editorForm');
+        document.getElementById('editorContent').value = aceEditor.getValue();
+        editorDirty = false;
+        if (form.requestSubmit) form.requestSubmit();
+        else form.submit();
+      }
+    });
+    return aceEditor;
+  }
+
+  function changeEditorMode(mode) {
+    if (!aceEditor) return;
+    aceEditor.session.setMode(mode);
+    const shortName = (mode || 'ace/mode/text').replace('ace/mode/', '');
+    document.getElementById('editorModeBadge').textContent = shortName;
+  }
+
+  function changeEditorTheme(theme) {
+    localStorage.setItem('litecpanel_editor_theme', theme);
+    if (aceEditor) aceEditor.setTheme(theme);
+  }
+
+  function changeEditorFontSize(px) {
+    localStorage.setItem('litecpanel_editor_fontsize', px);
+    if (aceEditor) aceEditor.setFontSize(px + 'px');
+  }
+
+  function toggleEditorWrap() {
+    editorWrapEnabled = !editorWrapEnabled;
+    const btn = document.getElementById('editorWrapBtn');
+    if (btn) btn.classList.toggle('active', editorWrapEnabled);
+    if (aceEditor) aceEditor.session.setUseWrapMode(editorWrapEnabled);
+  }
+
+  function openEditorFind() {
+    if (aceEditor) {
+      aceEditor.focus();
+      aceEditor.execCommand('find');
+    }
+  }
+
+  function toggleEditorFullscreen() {
+    const dlg = document.getElementById('editorModalDialog');
+    const container = document.getElementById('aceEditorContainer');
+    const textarea = document.getElementById('editorContent');
+    const icon = document.querySelector('#editorFullscreenBtn i');
+    const isFs = dlg.classList.toggle('modal-fullscreen');
+    const h = isFs ? 'calc(100vh - 150px)' : '65vh';
+    container.style.height = h;
+    textarea.style.height = h;
+    if (icon) {
+      icon.classList.toggle('fa-expand', !isFs);
+      icon.classList.toggle('fa-compress', isFs);
+    }
+    if (aceEditor) setTimeout(() => aceEditor.resize(), 50);
+  }
+
+  document.getElementById('editorForm').addEventListener('submit', function () {
+    if (aceEditor) {
+      document.getElementById('editorContent').value = aceEditor.getValue();
+    }
+    editorDirty = false;
+  });
+
+  document.getElementById('editorModal').addEventListener('shown.bs.modal', function () {
+    if (aceEditor) {
+      aceEditor.resize();
+      aceEditor.focus();
+    }
+  });
+
   function openEditor(path, name) {
     document.getElementById('editorPath').value = path;
     document.getElementById('editorFilename').textContent = name;
+    document.getElementById('editorFilename').title = path;
     document.getElementById('editorContent').style.display = 'none';
+    document.getElementById('aceEditorContainer').style.display = 'none';
+    document.getElementById('editorToolbar').setAttribute('style', 'display:none !important;');
     document.getElementById('editorLoading').style.display = 'block';
     document.getElementById('editorError').style.display = 'none';
     document.getElementById('editorSaveBtn').style.display = 'none';
+    document.getElementById('editorDirtyBadge').classList.add('d-none');
+    document.getElementById('editorCursorPos').textContent = 'Ln 1, Col 1';
+    editorDirty = false;
     new bootstrap.Modal(document.getElementById('editorModal')).show();
 
     fetch('{{ url_for("filemanager.filemanager_read") }}?path=' + encodeURIComponent(path))
@@ -663,8 +879,29 @@
           document.getElementById('editorError').style.display = 'block';
         } else {
           document.getElementById('editorContent').value = data.content;
-          document.getElementById('editorContent').style.display = 'block';
           document.getElementById('editorSaveBtn').style.display = 'inline-block';
+
+          const ed = initAceEditorIfNeeded();
+          if (ed) {
+            const detectedMode = detectAceMode(path, name);
+            document.getElementById('editorToolbar').setAttribute('style', 'display:flex !important;');
+            document.getElementById('aceEditorContainer').style.display = 'block';
+
+            ed.setValue(data.content, -1);
+            ed.session.getUndoManager().reset();
+            editorDirty = false;
+            document.getElementById('editorDirtyBadge').classList.add('d-none');
+
+            changeEditorMode(detectedMode);
+            const modeSel = document.getElementById('editorModeSelect');
+            if (modeSel) {
+              const hasOption = [...modeSel.options].some(o => o.value === detectedMode);
+              modeSel.value = hasOption ? detectedMode : 'ace/mode/text';
+            }
+            setTimeout(() => { ed.resize(); ed.focus(); }, 60);
+          } else {
+            document.getElementById('editorContent').style.display = 'block';
+          }
         }
       })
       .catch(() => {
