@@ -100,6 +100,7 @@ from lib.routes_admin import admin_bp
 from lib.routes_docker import docker_bp
 from lib.routes_php import php_bp
 from lib.routes_dns import dns_bp
+from lib.routes_cicd import cicd_bp, git_webhook_api
 
 app.register_blueprint(auth_bp)
 app.register_blueprint(dashboard_bp)
@@ -113,6 +114,8 @@ app.register_blueprint(admin_bp)
 app.register_blueprint(docker_bp)
 app.register_blueprint(php_bp)
 app.register_blueprint(dns_bp)
+app.register_blueprint(cicd_bp)
+csrf.exempt(git_webhook_api)
 
 if __name__ == '__main__':
     # Run on all interfaces, port 2083

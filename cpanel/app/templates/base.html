@@ -393,6 +393,9 @@
         <a href="{{ url_for('wordpress.wordpress') }}" class="{{ 'active' if ep.startswith('wordpress.') else '' }}">
             <i class="fab fa-wordpress text-info"></i> WordPress
         </a>
+        <a href="{{ url_for('cicd.cicd_route') }}" class="{{ 'active' if ep.startswith('cicd.') else '' }}">
+            <i class="fab fa-git-alt text-danger"></i> Git CI/CD
+        </a>
 
         <div class="sidebar-section">Databases</div>
         <a href="{{ url_for('databases.databases') }}" class="{{ 'active' if ep == 'databases.databases' else '' }}">

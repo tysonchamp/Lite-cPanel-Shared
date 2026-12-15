@@ -118,6 +118,13 @@
                                             <button type="submit" class="btn btn-sm btn-outline-primary" title="Generate SSL"><i class="fas fa-shield-alt"></i></button>
                                             {% endif %}
                                         </form>
+
+                                        <!-- Git Deploy Action -->
+                                        <form method="POST" action="{{ url_for('cicd.cicd_quick_pull') }}" class="mb-0">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                            <input type="hidden" name="domain" value="{{ app.domain }}">
+                                            <button type="submit" class="btn btn-sm btn-outline-secondary" title="Git Pull / Redeploy"><i class="fab fa-git-alt text-danger"></i></button>
+                                        </form>
                                         
                                         <!-- Delete Action -->
                                         {% if app.is_main_domain %}

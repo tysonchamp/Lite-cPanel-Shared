@@ -117,6 +117,13 @@
                                             {% endif %}
                                         </form>
 
+                                        <!-- Git Deploy Action -->
+                                        <form method="POST" action="{{ url_for('cicd.cicd_quick_pull') }}" class="mb-0">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                            <input type="hidden" name="domain" value="{{ vhost.domain }}">
+                                            <button type="submit" class="btn btn-sm btn-outline-secondary" title="Git Pull / Redeploy"><i class="fab fa-git-alt text-danger"></i></button>
+                                        </form>
+
                                         <!-- Delete Domain -->
                                         {% if vhost.is_main_domain %}
                                         <button type="button" class="btn btn-sm btn-outline-secondary" disabled title="Primary main domain cannot be deleted"><i class="fas fa-lock"></i></button>
