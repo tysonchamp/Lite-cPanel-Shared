@@ -316,7 +316,10 @@ profile lite-cpanel-user-php flags=(attach_disconnected,mediate_deleted) {
   network inet6 dgram,
   network unix stream,
   network unix dgram,
-  deny network raw,
+  network netlink raw,
+  network netlink dgram,
+  deny network inet raw,
+  deny network inet6 raw,
   deny network packet,
   deny ptrace,
 
@@ -351,7 +354,10 @@ profile lite-cpanel-user-node flags=(attach_disconnected,mediate_deleted) {
   network inet6 dgram,
   network unix stream,
   network unix dgram,
-  deny network raw,
+  network netlink raw,
+  network netlink dgram,
+  deny network inet raw,
+  deny network inet6 raw,
   deny network packet,
   deny ptrace,
 
@@ -1697,11 +1703,29 @@ def repair_all_isolated_php_fpm():
             else:
                 errors.append(f"{username} (PHP {ver}): {msg}")
 
+        try:
+            from nextjs_mgr import get_nextjs_apps
+            next_map = {a["domain"]: a for a in get_nextjs_apps("user", username)}
+        except Exception:
+            next_map = {}
+        for svc in list_user_nextjs_services(username=username):
+            dom = svc["name"]
+            port = svc.get("port")
+            app_info = next_map.get(dom)
+            if app_info and port:
+                ok_nx, msg_nx = provision_user_nextjs_service(
+                    username, dom, app_info["path"], port, plan_limits=plan_limits
+                )
+                if ok_nx:
+                    repaired_units += 1
+                else:
+                    errors.append(f"{username} (Next.js {dom}): {msg_nx}")
+
     if errors and repaired_units == 0:
         return False, "; ".join(errors)
     if errors:
-        return False, f"Repaired {repaired_units} PHP-FPM service(s), errors: {'; '.join(errors)}"
-    return True, f"Repaired and restarted {repaired_units} isolated PHP-FPM service(s) successfully."
+        return False, f"Repaired {repaired_units} isolated service(s), errors: {'; '.join(errors)}"
+    return True, f"Repaired and restarted {repaired_units} isolated PHP-FPM / Next.js service(s) successfully."
 
 
 def cleanup_user_isolation(username):
