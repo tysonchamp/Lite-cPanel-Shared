@@ -3,7 +3,13 @@ import subprocess
 import json
 import re
 import shutil
-from hosting_mgr import can_add_resource, add_user_resource, get_users
+from hosting_mgr import (
+    can_add_resource,
+    add_user_resource,
+    remove_user_resource,
+    get_users,
+    get_owner_of_resource,
+)
 
 def is_docker_installed():
     """Checks if docker is available in the system path."""
@@ -155,14 +161,22 @@ def get_docker_apps(role='admin', username=None):
 
     user_db = get_users()
     
-    # Attach the correct path for each app
+    # Attach the correct path, owner, and main-domain status for each app
     for app in grouped_apps.values():
         domain = app['domain']
         app['path'] = f"/var/www/{domain}" # Default for admin apps
+        app['owner'] = None
+        app['is_main_domain'] = False
         
         # Determine if owned by a user
         for uname, udata in user_db.items():
-            if domain in udata.get('docker_apps', []):
+            is_user_main_docker = (
+                domain == udata.get('main_domain')
+                and udata.get('main_domain_type', 'domains') == 'docker_apps'
+            )
+            if domain in udata.get('docker_apps', []) or is_user_main_docker:
+                app['owner'] = uname
+                app['is_main_domain'] = is_user_main_docker
                 if domain == udata.get('main_domain'):
                     app['path'] = f"/home/{uname}/public_html"
                 else:
@@ -171,7 +185,10 @@ def get_docker_apps(role='admin', username=None):
 
     # Filter by user ownership if not admin
     if role == 'user' and username:
-        user_apps = user_db.get(username, {}).get('docker_apps', [])
+        udata = user_db.get(username, {})
+        user_apps = set(udata.get('docker_apps', []))
+        if udata.get('main_domain') and udata.get('main_domain_type', 'domains') == 'docker_apps':
+            user_apps.add(udata['main_domain'])
         return [v for k, v in grouped_apps.items() if k in user_apps]
 
     return list(grouped_apps.values())
@@ -252,8 +269,12 @@ server {{
 def create_hybrid_proxy(domain, port):
     create_nginx_proxy(domain, port, is_hybrid=True)
 
-def add_docker_app(domain, port, role='admin', username=None):
+def add_docker_app(domain, port, role='admin', username=None, is_main=False):
     """Creates a reverse proxy for a Docker app on the specified port and sets up a document root."""
+    if role == 'user' and username and not is_main:
+        if not can_add_resource(username, 'docker_apps'):
+            return False, "Docker App limit reached for your plan."
+
     webserver = get_webserver_type()
     
     if webserver == 'none':
@@ -340,6 +361,25 @@ def toggle_docker_app(domain, enable):
 
 def delete_docker_app(domain, role='admin', username=None):
     """Deletes a Docker proxy virtual host."""
+    user_db = get_users()
+    for uname, uinfo in user_db.items():
+        if uinfo.get('main_domain') == domain and uinfo.get('main_domain_type', 'domains') == 'docker_apps':
+            return (
+                False,
+                f"Cannot delete '{domain}': it is the primary main domain of user '{uname}'. Change their Main Domain Type or delete the user from Manage Users instead.",
+            )
+
+    owner = get_owner_of_resource('docker_apps', domain)
+    if not owner:
+        for uname, uinfo in user_db.items():
+            if domain in uinfo.get('docker_apps', []):
+                owner = uname
+                break
+
+    if role == 'user':
+        if not username or owner != username:
+            return False, "Access denied: You do not own this Docker proxy."
+
     deleted = []
     errors = []
 
@@ -402,6 +442,9 @@ def delete_docker_app(domain, role='admin', username=None):
                 domain in (user_data.get('domains') or [])
                 or domain in (user_data.get('nextjs_apps') or [])
             )
+
+        if owner:
+            remove_user_resource(owner, 'docker_apps', domain)
 
         if not is_main_domain and not still_used_by_owner:
             try:

@@ -1465,6 +1465,8 @@ def migrate_user_isolation(username, strict_php=False):
         port = get_nextjs_port(dom) or app.get("port")
         if not port or port == "Unknown":
             continue
+        if dom not in root_pm2_names and not os.path.exists(os.path.join(app_path, "package.json")):
+            continue
         if dom in root_pm2_names:
             manage_process("delete", dom)
         ok_nx, msg_nx = provision_user_nextjs_service(username, dom, app_path, port, plan_limits=plan_limits)

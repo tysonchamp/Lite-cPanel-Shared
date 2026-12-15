@@ -37,12 +37,15 @@ def get_cpu_model():
 def get_dashboard_traffic():
     """Heavy function to calculate traffic for all domains."""
     from nextjs_mgr import get_nextjs_apps
+    from docker_mgr import get_docker_apps
     from domains_mgr import get_virtual_hosts
     
     traffic_stats = []
     all_domains = set()
     try:
         for host in get_virtual_hosts('admin', None): all_domains.add(host['domain'])
+        for app in get_nextjs_apps('admin', None): all_domains.add(app['domain'])
+        for app in get_docker_apps('admin', None): all_domains.add(app['domain'])
     except: pass
 
     for domain in all_domains:
@@ -178,9 +181,11 @@ def dashboard():
     # Filter traffic stats if not admin
     if session.get('role') != 'admin':
         from nextjs_mgr import get_nextjs_apps
+        from docker_mgr import get_docker_apps
         from domains_mgr import get_virtual_hosts
         user_domains = set()
         for app in get_nextjs_apps(session.get('role'), session.get('username')): user_domains.add(app['domain'])
+        for app in get_docker_apps(session.get('role'), session.get('username')): user_domains.add(app['domain'])
         for host in get_virtual_hosts(session.get('role'), session.get('username')): user_domains.add(host['domain'])
         traffic_stats = [t for t in traffic_stats if t['domain'] in user_domains]
 
@@ -217,6 +222,7 @@ def dashboard():
 def traffic_monitor():
     traffic_stats = []
     from nextjs_mgr import get_nextjs_apps
+    from docker_mgr import get_docker_apps
     from domains_mgr import get_virtual_hosts
     
     def get_domain_traffic_helper(domain, log_file):
@@ -248,6 +254,7 @@ def traffic_monitor():
     
     all_domains = set()
     for app in get_nextjs_apps(role, username): all_domains.add(app['domain'])
+    for app in get_docker_apps(role, username): all_domains.add(app['domain'])
     for host in get_virtual_hosts(role, username): all_domains.add(host['domain'])
 
     for domain in all_domains:

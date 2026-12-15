@@ -1,5 +1,13 @@
 # Updates:
 
+## 15.12.2026 (Main Domain App Type Selection & User Account Isolation)
+
+1. **Main Domain Type Selection for Users (PHP/HTML, Next.js, Docker)**:
+   - Added **Main Domain Type** (`domains`, `nextjs_apps`, `docker_apps`) support to shared user creation and account editing (`hosting_mgr.py`, `routes_admin.py`, `admin_users.html`):
+     - Admins can now choose whether a new user's `main_domain` is provisioned as a **PHP / HTML Website**, **Next.js App** (auto-allocated port `3000+` + reverse proxy), or **Docker App** (auto-allocated port `9000+` + reverse proxy).
+     - Added `main_domain_type` migration on `users`, cross-type uniqueness validation, and `update_user_main_domain_type` in **Manage Users -> Edit Account** so existing users (e.g., accounts running Next.js or Docker apps) can be switched cleanly while preserving matching proxy/SSL configurations and syncing `user_resources` counts.
+     - Updated `nextjs_mgr.py`, `docker_mgr.py`, `domains_mgr.py`, `routes_dashboard.py`, and `nextjs.html`/`docker.html` to recognize main domains across PHP/HTML, Next.js, and Docker, filter `# DOCKER_APP` vhosts from PHP/HTML Domains, track Docker traffic, protect proxy main domains from accidental standalone deletion, and skip empty Next.js systemd activation on initial auto-isolation until `package.json` exists.
+
 ## 15.12.2026 (User Account & Process Isolation Module, Code Editor & File Manager Enhancements)
 
 1. **User Account & Process Isolation (`isolation_mgr.py`, `/admin/isolation`)**:

@@ -91,14 +91,22 @@ def get_nextjs_apps(role='admin', username=None):
 
     user_db = get_users()
     
-    # Attach the correct path for each app
+    # Attach the correct path, owner, and main-domain status for each app
     for app in grouped_apps.values():
         domain = app['domain']
         app['path'] = f"/var/www/{domain}" # Default for admin apps
+        app['owner'] = None
+        app['is_main_domain'] = False
         
         # Determine if owned by a user
         for uname, udata in user_db.items():
-            if domain in udata.get('nextjs_apps', []):
+            is_user_main_nextjs = (
+                domain == udata.get('main_domain')
+                and udata.get('main_domain_type', 'domains') == 'nextjs_apps'
+            )
+            if domain in udata.get('nextjs_apps', []) or is_user_main_nextjs:
+                app['owner'] = uname
+                app['is_main_domain'] = is_user_main_nextjs
                 if domain == udata.get('main_domain'):
                     app['path'] = f"/home/{uname}/public_html"
                 else:
@@ -107,7 +115,10 @@ def get_nextjs_apps(role='admin', username=None):
 
     # Filter by user ownership if not admin
     if role == 'user' and username:
-        user_apps = user_db.get(username, {}).get('nextjs_apps', [])
+        udata = user_db.get(username, {})
+        user_apps = set(udata.get('nextjs_apps', []))
+        if udata.get('main_domain') and udata.get('main_domain_type', 'domains') == 'nextjs_apps':
+            user_apps.add(udata['main_domain'])
         return [v for k, v in grouped_apps.items() if k in user_apps]
 
     return list(grouped_apps.values())
@@ -193,9 +204,9 @@ def create_hybrid_proxy(domain, port):
     # Since Apache isn't serving PHP here, proxying direct from Nginx to PM2 is optimal.
     create_nginx_proxy(domain, port, is_hybrid=True)
 
-def add_nextjs_app(domain, port, role='admin', username=None):
+def add_nextjs_app(domain, port, role='admin', username=None, is_main=False):
     """Creates a reverse proxy for a Next.js app on the specified port."""
-    if role == 'user' and username:
+    if role == 'user' and username and not is_main:
         if not can_add_resource(username, 'nextjs_apps'):
             return False, "Next.js App limit reached for your plan."
             
@@ -323,6 +334,14 @@ def delete_nextjs_app(domain, role='admin', username=None):
     ok_domain, err_domain = validate_input(domain, 'domain')
     if not ok_domain or '/' in domain or '..' in domain:
         return False, f"Invalid domain: {err_domain}"
+
+    user_db = get_users()
+    for uname, uinfo in user_db.items():
+        if uinfo.get('main_domain') == domain and uinfo.get('main_domain_type', 'domains') == 'nextjs_apps':
+            return (
+                False,
+                f"Cannot delete '{domain}': it is the primary main domain of user '{uname}'. Change their Main Domain Type or delete the user from Manage Users instead.",
+            )
 
     owner = get_owner_of_resource('nextjs_apps', domain)
     if role == 'user':

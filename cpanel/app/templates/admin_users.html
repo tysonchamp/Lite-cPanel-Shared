@@ -37,6 +37,15 @@
                         <small class="form-text text-muted">The primary domain for this hosting account.</small>
                     </div>
                     <div class="mb-3">
+                        <label class="form-label text-muted small fw-bold">Main Domain Type</label>
+                        <select name="main_domain_type" id="addMainDomainType" class="form-select" required onchange="updateMainDomainTypeHint(this.value)">
+                            <option value="domains" selected>PHP / HTML Website (Apache / Nginx)</option>
+                            <option value="nextjs_apps">Next.js App (Reverse Proxy + Port)</option>
+                            <option value="docker_apps">Docker App (Reverse Proxy + Port)</option>
+                        </select>
+                        <small id="addMainDomainTypeHint" class="form-text text-muted">Provisions a standard PHP/HTML virtual host rooted at <code>/home/&lt;user&gt;/public_html</code>.</small>
+                    </div>
+                    <div class="mb-3">
                         <label class="form-label text-muted small fw-bold">Hosting Plan</label>
                         <select name="plan" class="form-select" required>
                             <option value="">Select Plan...</option>
@@ -70,20 +79,32 @@
                                 <th class="border-0 text-muted small text-center">Domains</th>
                                 <th class="border-0 text-muted small text-center">Databases</th>
                                 <th class="border-0 text-muted small text-center">Next.js Apps</th>
+                                <th class="border-0 text-muted small text-center">Docker</th>
                                 <th class="border-0 text-muted small text-end pe-4">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
                             {% for username, details in users.items() %}
+                            {% set mtype = details.main_domain_type or 'domains' %}
                             <tr>
                                 <td class="ps-4 fw-bold text-dark">{{ username }}</td>
                                 <td><span class="badge bg-secondary">{{ details.plan }}</span></td>
-                                <td>{{ details.main_domain }}</td>
+                                <td>
+                                    {{ details.main_domain }}
+                                    {% if mtype == 'nextjs_apps' %}
+                                        <span class="badge bg-info text-dark ms-1">Next.js</span>
+                                    {% elif mtype == 'docker_apps' %}
+                                        <span class="badge bg-primary ms-1">Docker</span>
+                                    {% else %}
+                                        <span class="badge bg-light text-dark border ms-1">PHP/HTML</span>
+                                    {% endif %}
+                                </td>
                                 <td class="text-center">{{ details.domains|length }}</td>
                                 <td class="text-center">{{ details.databases|length }}</td>
                                 <td class="text-center">{{ details.nextjs_apps|length }}</td>
+                                <td class="text-center">{{ details.docker_apps|length }}</td>
                                 <td class="text-end pe-4">
-                                    <button class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#editUserPlanModal-{{ loop.index }}" title="Change Plan"><i class="fas fa-edit"></i></button>
+                                    <button class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#editUserPlanModal-{{ loop.index }}" title="Edit Plan & Main Domain Type"><i class="fas fa-edit"></i></button>
                                     <button class="btn btn-sm btn-outline-warning" data-bs-toggle="modal" data-bs-target="#resetUserPasswordModal-{{ loop.index }}" title="Reset / Change Password"><i class="fas fa-key"></i></button>
                                     <form action="{{ url_for('admin.admin_users') }}" method="POST" class="d-inline">
                                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
@@ -92,18 +113,18 @@
                                         <button type="submit" class="btn btn-sm btn-outline-danger" data-username="{{ username }}" onclick="return confirm('PERMANENTLY delete user ' + this.dataset.username + '? This will delete their Linux account, home files, domains/SSL, FTP/SFTP accounts, databases, PM2 processes, and Docker containers/images. This action cannot be undone!');"><i class="fas fa-trash"></i></button>
                                     </form>
 
-                                    <!-- Edit User Plan Modal -->
+                                    <!-- Edit User Modal -->
                                     <div class="modal fade text-start" id="editUserPlanModal-{{ loop.index }}" tabindex="-1" aria-hidden="true">
                                         <div class="modal-dialog">
                                             <div class="modal-content">
                                                 <div class="modal-header">
-                                                    <h5 class="modal-title">Change Plan for {{ username }}</h5>
+                                                    <h5 class="modal-title">Edit Account: {{ username }}</h5>
                                                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                                                 </div>
                                                 <div class="modal-body">
                                                     <form action="{{ url_for('admin.admin_users') }}" method="POST">
                                                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
-                                                        <input type="hidden" name="action" value="edit_plan"/>
+                                                        <input type="hidden" name="action" value="edit_user"/>
                                                         <input type="hidden" name="username" value="{{ username }}"/>
                                                         <div class="mb-3">
                                                             <label class="form-label text-muted small fw-bold">Hosting Plan</label>
@@ -113,7 +134,18 @@
                                                                 {% endfor %}
                                                             </select>
                                                         </div>
-                                                        <button type="submit" class="btn btn-primary w-100">Update Plan</button>
+                                                        <div class="mb-3">
+                                                            <label class="form-label text-muted small fw-bold">Main Domain Type ({{ details.main_domain }})</label>
+                                                            <select name="main_domain_type" class="form-select" required>
+                                                                <option value="domains" {% if mtype == 'domains' %}selected{% endif %}>PHP / HTML Website</option>
+                                                                <option value="nextjs_apps" {% if mtype == 'nextjs_apps' %}selected{% endif %}>Next.js App</option>
+                                                                <option value="docker_apps" {% if mtype == 'docker_apps' %}selected{% endif %}>Docker App Proxy</option>
+                                                            </select>
+                                                            <small class="form-text text-muted">
+                                                                Updates main domain tracking and reverse proxy / virtual host type (preserves existing matching Next.js or Docker proxy configs &amp; SSL if already configured).
+                                                            </small>
+                                                        </div>
+                                                        <button type="submit" class="btn btn-primary w-100">Save Changes</button>
                                                     </form>
                                                 </div>
                                             </div>
@@ -172,7 +204,7 @@
                             </tr>
                             {% else %}
                             <tr>
-                                <td colspan="7" class="text-center py-4 text-muted">No users found.</td>
+                                <td colspan="8" class="text-center py-4 text-muted">No users found.</td>
                             </tr>
                             {% endfor %}
                         </tbody>
@@ -182,4 +214,17 @@
         </div>
     </div>
 </div>
+<script>
+function updateMainDomainTypeHint(val) {
+    const hint = document.getElementById('addMainDomainTypeHint');
+    if (!hint) return;
+    if (val === 'nextjs_apps') {
+        hint.innerHTML = 'Allocates a Next.js port (3000+) and reverse proxy rooted at <code>/home/&lt;user&gt;/public_html</code>.';
+    } else if (val === 'docker_apps') {
+        hint.innerHTML = 'Allocates a Docker port (9000+) and reverse proxy rooted at <code>/home/&lt;user&gt;/public_html</code>.';
+    } else {
+        hint.innerHTML = 'Provisions a standard PHP/HTML virtual host rooted at <code>/home/&lt;user&gt;/public_html</code>.';
+    }
+}
+</script>
 {% endblock %}

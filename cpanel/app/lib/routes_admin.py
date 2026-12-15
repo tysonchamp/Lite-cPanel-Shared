@@ -4,9 +4,12 @@ from auth import login_required, admin_required
 from hosting_mgr import (
     get_plans, add_plan, delete_plan, get_users, add_user,
     delete_user_with_report, update_plan, update_user_plan,
+    update_user_main_domain_type, allocate_nextjs_port, allocate_docker_port,
     change_user_password,
 )
 from domains_mgr import add_virtual_host
+from nextjs_mgr import add_nextjs_app
+from docker_mgr import add_docker_app
 from ftp_mgr import (
     create_ftp_user, toggle_ftp_user_status, check_pureftpd_installed,
     change_ftp_password, pure_ftp_user_exists,
@@ -75,23 +78,44 @@ def admin_users():
     if request.method == 'POST':
         action = request.form.get('action')
         if action == 'add':
-            username = request.form.get('username')
+            username = (request.form.get('username') or '').strip()
             password = request.form.get('password')
             plan = request.form.get('plan')
-            main_domain = request.form.get('main_domain')
+            main_domain = (request.form.get('main_domain') or '').strip().lower()
+            main_domain_type = (request.form.get('main_domain_type') or 'domains').strip() or 'domains'
             
             if not username or not password or not plan or not main_domain:
                 flash('All fields are required.', 'danger')
             else:
-                ok, msg = add_user(username, password, plan, main_domain)
+                ok, msg = add_user(
+                    username, password, plan, main_domain,
+                    main_domain_type=main_domain_type,
+                )
                 if ok:
-                    # Setup the main domain for the user in the web server
-                    vh_ok, vh_msg = add_virtual_host(main_domain, role='user', username=username, is_main=True)
+                    # Setup the main domain in the web server according to the selected app type
+                    extra_info = ""
+                    if main_domain_type == 'nextjs_apps':
+                        port = allocate_nextjs_port(main_domain)
+                        vh_ok, vh_msg = add_nextjs_app(
+                            main_domain, port, role='user', username=username, is_main=True
+                        )
+                        extra_info = f" Next.js proxy allocated on port {port}."
+                    elif main_domain_type == 'docker_apps':
+                        port = allocate_docker_port(main_domain)
+                        vh_ok, vh_msg = add_docker_app(
+                            main_domain, port, role='user', username=username, is_main=True
+                        )
+                        extra_info = f" Docker proxy allocated on port {port}."
+                    else:
+                        vh_ok, vh_msg = add_virtual_host(
+                            main_domain, role='user', username=username, is_main=True
+                        )
+
                     if not vh_ok:
                         msg = f"User created, but domain setup failed: {vh_msg}"
                         flash(msg, 'warning')
                     else:
-                        flash(msg, 'success')
+                        flash(f"{msg}{extra_info}", 'success')
                         
                         # Auto-create FTP User
                         if check_pureftpd_installed():
@@ -113,14 +137,18 @@ def admin_users():
                             flash(iso_msg, 'success' if iso_ok else 'warning')
                 else:
                     flash(msg, 'danger')
-        elif action == 'edit_plan':
-            username = request.form.get('username')
+        elif action in ('edit_plan', 'edit_user'):
+            username = (request.form.get('username') or '').strip()
             plan = request.form.get('plan')
+            main_domain_type = request.form.get('main_domain_type')
             if not username or not plan:
                 flash("Username and Plan are required.", "danger")
             else:
                 ok, msg = update_user_plan(username, plan)
                 flash(msg, 'success' if ok else 'danger')
+                if ok and main_domain_type:
+                    mt_ok, mt_msg = update_user_main_domain_type(username, main_domain_type)
+                    flash(mt_msg, 'success' if mt_ok else 'danger')
         elif action == 'change_password':
             username = (request.form.get('username') or '').strip()
             new_password = request.form.get('new_password') or ''
