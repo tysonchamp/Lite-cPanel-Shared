@@ -36,8 +36,8 @@ It bundles a full automated LAMP/LEMP stack installer alongside a browser-based 
 ## Features
 
 ### 🖥️ Dashboard
-- Real-time **CPU, RAM, and Disk** usage meters
-- **Live Process View** — auto-refreshing top-10 process table with CPU/Memory percentages and 1/5/15-min load averages
+- **Modern Control Panel Home & Root Panel** — Categorized tool grid with instant `/` search filtering, clickable feature cards, plan quota/cgroups sidebar for shared users, and a **Root Panel** quick-actions bar on Admin logins
+- Real-time **CPU, RAM, and Disk** usage meters and auto-refreshing top-10 process table (Admin only for global OS process list)
 - **System Services Monitor** (Admin only) — live status badges (Active / Inactive / Failed / Uninstalled) for Apache, Nginx, PHP-FPM, MySQL, MongoDB, Mongo Express, CSF Firewall, ModSecurity, and Lite cPanel itself
 - One-click **Restart** button for each service directly from the dashboard (Admin only)
 - **Scoped Analytics & Visibility** — regular shared users see traffic and resources restricted to their own domains
@@ -80,9 +80,9 @@ It bundles a full automated LAMP/LEMP stack installer alongside a browser-based 
 
 ### 🗄️ Database Manager
 - Create MySQL/MariaDB databases with a dedicated user and strong password
+- **Full MySQL User Management** — Attach new or existing users (auto-prefixed per shared account) with **Read Only** or **Read & Write** grants, modify permissions, detach from databases, delete users, change passwords, and restrict host access (`localhost`, specific IP, or `%`)
+- **Large Database Import** — Stream `.sql`, `.sql.gz`, `.gz`, or Zip-Slip-validated `.zip` dumps via browser upload (up to 1 GB with XHR progress) or direct **Server / Home File** selection directly into native `mysql`/`mariadb` CLI in a background worker with live status polling
 - **Safe delete** — automatically removes the associated MySQL user when a database is deleted (or revokes only the specific grants if the user is shared)
-- Change database user passwords from the panel
-- Toggle user host access between `localhost` (local-only) and `%` (remote access)
 - One-click **phpMyAdmin login** via secure single-sign-on token bridge
 
 ### 📁 FTP Manager
@@ -166,11 +166,18 @@ It bundles a full automated LAMP/LEMP stack installer alongside a browser-based 
 - **1-Click Let's Encrypt auto-renewal setup** (Admin only)
 - Safely parses and preserves existing cron comments and advanced macros
 
-### 💾 Backup Manager
-- Automate scheduled backups via cron or trigger manual backups instantly
-- Generates precise, individual database dumps and domain-specific archives
-- **Local Storage:** Keep backups locally with automated retention rules to save disk space
-- **Remote Storage:** Upload backups securely to external FTP servers or S3-compatible object storage (e.g., DigitalOcean Spaces, AWS S3)
+### 🔁 Git CI/CD & Auto-Deploy
+- **1-Click & Push-to-Deploy Pipelines** — Connect GitHub/GitLab repositories directly to **Domains** (`composer install` + PHP-FPM/webserver reload), **Next.js Apps** (`npm`/`pnpm`/`yarn` install & build + isolated `systemd`/PM2 reload), and **Docker Apps** *(Admin only)* (`docker compose up -d --build`)
+- **Flexible Authentication & SSH Deploy Keys** — Supports Public HTTPS repositories, HTTPS Personal Access Tokens, and auto-generated per-repo `ed25519` SSH Deploy Keys (`0o600` scoped per owner)
+- **GitHub & GitLab Push Webhooks** — Dedicated CSRF-exempt `/api/webhook/<token>` endpoint verifying GitHub `X-Hub-Signature-256`/`X-Hub-Signature` HMACs, GitLab `X-Gitlab-Token`, and target branch refs (`refs/heads/<branch>`)
+- **Isolated Multi-Tenant Execution** — Strictly confines shared user repos inside `/home/<user>/public_html`, drops privileges to the tenant user's UID/GID during Git/build/post-deploy execution, and reloads per-user `lite-nextjs-*` / `lite-php-fpm-*` services cleanly
+- **Quick-Pull & Live Build Terminal** — Trigger instant deployments directly from Domains, Next.js, or Docker action bars and stream build output in an auto-refreshing log modal
+
+### 💾 Backup & Restore Manager
+- **Persistent Config & Safe Scheduling** — Stores `backup_config.json` outside the Git repo (`/var/lib/lite-cpanel/backup_config.json`) so panel updates never erase settings, with predefined safe cron interval presets and manual backup triggers
+- **Full Stack Coverage** — Generates individual MySQL `.sql` dumps plus `.tar.gz` archives for both `/var/www/<domain>` sites and shared user web roots (`/home/<user>/public_html`)
+- **Local & Remote Storage** — Retain local `/backup` archives with day-based cleanup rules, or upload to remote FTP servers and S3 / DigitalOcean Spaces with configurable folder prefix (`s3_path`) and automated S3 expiration cleanup (`s3_retention_days`)
+- **Full Restore Engine** — Restore MySQL databases (with optional auto-create DB and foreign-key safety), shared user accounts (preserving `<user>:<user>` ownership), or `/var/www` domains from **Local Backups**, **Remote S3 / Spaces**, or **Upload & Restore** archives — with Tar-Slip/symlink validation, Merge vs. Clean Replace modes, optional pre-restore safety snapshots (`/backup/pre-restore/`), direct backup downloads, and an in-panel log viewer
 
 ### 🔄 Panel Updater
 - Built-in updater to seamlessly pull the latest features and bug fixes via Git directly from the UI
