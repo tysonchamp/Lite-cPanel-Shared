@@ -7,6 +7,9 @@
      - Admins can now choose whether a new user's `main_domain` is provisioned as a **PHP / HTML Website**, **Next.js App** (auto-allocated port `3000+` + reverse proxy), or **Docker App** (auto-allocated port `9000+` + reverse proxy).
      - Added `main_domain_type` migration on `users`, cross-type uniqueness validation, and `update_user_main_domain_type` in **Manage Users -> Edit Account** so existing users (e.g., accounts running Next.js or Docker apps) can be switched cleanly while preserving matching proxy/SSL configurations and syncing `user_resources` counts.
      - Updated `nextjs_mgr.py`, `docker_mgr.py`, `domains_mgr.py`, `routes_dashboard.py`, and `nextjs.html`/`docker.html` to recognize main domains across PHP/HTML, Next.js, and Docker, filter `# DOCKER_APP` vhosts from PHP/HTML Domains, track Docker traffic, protect proxy main domains from accidental standalone deletion, and skip empty Next.js systemd activation on initial auto-isolation until `package.json` exists.
+   - **Next.js Build & Process Manager Fix (`process_mgr.py`, `processes.html`)**:
+     - Hardened `run_npm_command` to detect missing `package.json`, auto-repair non-executable `node_modules/.bin/*` scripts (`chmod +x` after ZIP uploads or `644`/`660` permission fixes), prepend `<app_path>/node_modules/.bin` to `PATH`, auto-install `devDependencies` (`npm install --include=dev`) when running `NPM Build` before `NPM Install` or when `node_modules/.bin/next` is missing, set per-user `NPM_CONFIG_CACHE`, reclaim root-owned `node_modules`/`.next` in user homes, and suppress noisy `npm notice` upgrade banners.
+     - Updated `processes.html` to display the exact target app directory (`App directory: ...`), auto-select single domains, and show visible **NPM Install**, **NPM Build**, and **Start App** buttons.
 
 ## 15.12.2026 (User Account & Process Isolation Module, Code Editor & File Manager Enhancements)
 

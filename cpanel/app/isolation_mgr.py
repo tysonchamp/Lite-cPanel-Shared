@@ -770,6 +770,12 @@ def provision_user_nextjs_service(username, domain, app_path, port, plan_limits=
     if err:
         return False, err
 
+    try:
+        from process_mgr import ensure_node_bin_executable
+        ensure_node_bin_executable(app_path)
+    except Exception:
+        pass
+
     home_dir = f"/home/{username}"
     node_dir = os.path.dirname(node_bin)
     service_name = get_user_nextjs_service_name(domain)
