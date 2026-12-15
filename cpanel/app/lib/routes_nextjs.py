@@ -154,7 +154,7 @@ def process_manager():
                 success, msg = manage_process(action, name)
             flash(msg, 'success' if success else 'danger')
 
-        elif action in ['npm_install', 'npm_build']:
+        elif action in ['npm_install', 'npm_clean_install', 'npm_build']:
             domain = request.form.get('domain')
             target_app = next((app for app in configured_apps if app['domain'] == domain), None)
             if not target_app:
@@ -163,7 +163,12 @@ def process_manager():
 
             path = target_app['path']
             owner = username if role == 'user' else get_owner_of_resource('nextjs_apps', domain)
-            cmd = 'install' if action == 'npm_install' else 'run build'
+            if action == 'npm_install':
+                cmd = 'install'
+            elif action == 'npm_clean_install':
+                cmd = 'clean install'
+            else:
+                cmd = 'run build'
             success, msg = run_npm_command(path, cmd, username=owner)
             flash(msg, 'success' if success else 'danger')
 

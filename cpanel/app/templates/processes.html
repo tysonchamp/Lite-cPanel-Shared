@@ -73,6 +73,9 @@
                             <button type="button" class="btn btn-outline-primary" onclick="submitAction('npm_install', this)">
                                 <i class="fas fa-box-open me-1"></i> NPM Install
                             </button>
+                            <button type="button" class="btn btn-outline-secondary" onclick="if (confirm('Delete node_modules and run a fresh npm install?')) submitAction('npm_clean_install', this);" title="Remove stale/uploaded node_modules and reinstall cleanly">
+                                <i class="fas fa-broom me-1"></i> Clean Install
+                            </button>
                             <button type="button" class="btn btn-outline-warning" onclick="submitAction('npm_build', this)">
                                 <i class="fas fa-hammer me-1"></i> NPM Build
                             </button>
