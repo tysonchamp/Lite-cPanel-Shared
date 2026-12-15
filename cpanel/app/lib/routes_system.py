@@ -1,11 +1,15 @@
-from flask import Blueprint, render_template, request, redirect, url_for, session, flash, Response, stream_with_context
+import os
+import uuid
+from flask import Blueprint, render_template, request, redirect, url_for, session, flash, Response, stream_with_context, jsonify, send_file
 from auth import login_required, admin_required, change_system_password
 import socket
 
 from cron_mgr import get_cron_jobs, add_cron_job, delete_cron_job, enable_ssl_renewal
 from backup_mgr import (get_backup_settings, save_backup_settings, trigger_manual_backup,
                         get_local_backups, delete_local_backup,
-                        get_backup_schedule_presets, ALLOWED_BACKUP_CRONS)
+                        get_backup_schedule_presets, ALLOWED_BACKUP_CRONS,
+                        get_local_backup_filepath, start_restore_job, get_restore_job_status,
+                        list_s3_backups, get_backup_log)
 from csf_mgr import (check_csf_installed, get_csf_status, csf_action, csf_ip_action, csf_temp_ip_action,
                            get_csf_file, save_csf_file, get_csf_temp_entries,
                            get_open_ports, get_csf_conf_settings, save_csf_conf_key, remove_from_csf_file)
@@ -128,6 +132,120 @@ def backups():
         schedule_presets=schedule_presets,
         is_legacy_schedule=is_legacy_schedule
     )
+
+
+@system_bp.route('/backups/restore', methods=['POST'])
+@login_required
+@admin_required
+def backups_restore():
+    """Starts a background restore job from a local backup, S3 object, or uploaded file."""
+    wants_json = (
+        request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+        or 'application/json' in (request.headers.get('Accept') or '')
+    )
+
+    source_type = (request.form.get('source_type') or 'local').strip()
+    backup_type = (request.form.get('backup_type') or '').strip()
+    target_name = (request.form.get('target_name') or '').strip()
+    clean_replace = request.form.get('clean_replace') in ('yes', '1', 'true', 'on')
+    create_missing = request.form.get('create_missing', 'yes') in ('yes', '1', 'true', 'on')
+    create_safety_backup = request.form.get('create_safety_backup') in ('yes', '1', 'true', 'on')
+
+    staged_upload = None
+    cleanup_source = False
+    if source_type == 'upload':
+        upload_file = request.files.get('backup_file')
+        if not upload_file or not upload_file.filename:
+            msg = "Please select a backup file (.sql, .sql.gz, or .tar.gz) to upload."
+            if wants_json:
+                return jsonify({'success': False, 'message': msg}), 400
+            flash(msg, 'danger')
+            return redirect(url_for('system.backups'))
+
+        lower_name = upload_file.filename.lower()
+        if lower_name.endswith('.tar.gz'):
+            ext = '.tar.gz'
+        elif lower_name.endswith('.sql.gz'):
+            ext = '.sql.gz'
+        elif lower_name.endswith('.sql'):
+            ext = '.sql'
+        else:
+            msg = "Unsupported backup file extension. Allowed: .sql, .sql.gz, .tar.gz"
+            if wants_json:
+                return jsonify({'success': False, 'message': msg}), 400
+            flash(msg, 'danger')
+            return redirect(url_for('system.backups'))
+
+        os.makedirs('/tmp/lite_cpanel_restore', exist_ok=True)
+        staged_upload = os.path.join('/tmp/lite_cpanel_restore', f"upload_{uuid.uuid4().hex}{ext}")
+        upload_file.save(staged_upload)
+        source_identifier = staged_upload
+        cleanup_source = True
+    else:
+        source_identifier = (request.form.get('source_identifier') or '').strip()
+
+    ok, job_id, msg = start_restore_job(
+        source_type=source_type,
+        backup_type=backup_type,
+        target_name=target_name,
+        source_identifier=source_identifier,
+        clean_replace=clean_replace,
+        create_missing=create_missing,
+        create_safety_backup=create_safety_backup,
+        cleanup_source=cleanup_source,
+    )
+    if not ok and staged_upload and os.path.exists(staged_upload):
+        try:
+            os.remove(staged_upload)
+        except OSError:
+            pass
+
+    if wants_json:
+        return jsonify({'success': ok, 'job_id': job_id, 'message': msg}), (200 if ok else 400)
+
+    flash(msg, 'info' if ok else 'danger')
+    return redirect(url_for('system.backups'))
+
+
+@system_bp.route('/backups/restore-status/<job_id>')
+@login_required
+@admin_required
+def backups_restore_status(job_id):
+    """Returns JSON status of a running or finished backup restore job."""
+    job = get_restore_job_status(job_id)
+    if not job:
+        return jsonify({'status': 'not_found', 'message': 'Restore job not found.'}), 404
+    return jsonify(job)
+
+
+@system_bp.route('/backups/download')
+@login_required
+@admin_required
+def backups_download():
+    """Downloads a local backup archive or SQL dump safely."""
+    filename = request.args.get('filename', '')
+    filepath = get_local_backup_filepath(filename)
+    if not filepath:
+        flash("Backup file not found or invalid path.", "danger")
+        return redirect(url_for('system.backups'))
+    return send_file(filepath, as_attachment=True, download_name=os.path.basename(filepath))
+
+
+@system_bp.route('/backups/s3-list')
+@login_required
+@admin_required
+def backups_s3_list():
+    """Lists restorable backups from the configured S3 / DigitalOcean Spaces bucket."""
+    ok, msg, items = list_s3_backups()
+    return jsonify({'success': ok, 'message': msg, 'items': items}), (200 if ok else 400)
+
+
+@system_bp.route('/backups/log')
+@login_required
+@admin_required
+def backups_log():
+    """Returns the recent tail of /var/log/lite-cpanel-backup.log."""
+    return jsonify({'log': get_backup_log()})
 
 @system_bp.route('/firewall', methods=['GET', 'POST'])
 @login_required

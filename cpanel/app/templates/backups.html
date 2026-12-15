@@ -6,18 +6,38 @@
 <div class="row mb-4">
     <div class="col-md-12">
         <div class="card shadow-sm border-0 border-info">
-            <div class="card-body d-flex justify-content-between align-items-center">
+            <div class="card-body d-flex flex-wrap justify-content-between align-items-center gap-3">
                 <div>
-                    <h5 class="card-title text-info"><i class="fas fa-hdd me-2"></i> System Backup</h5>
-                    <p class="card-text text-muted mb-0">Manually trigger a full backup of all MySQL databases, <code>/var/www</code>, and shared user websites (<code>/home/*/public_html</code>).</p>
+                    <h5 class="card-title text-info"><i class="fas fa-hdd me-2"></i> System Backup &amp; Restore</h5>
+                    <p class="card-text text-muted mb-0">Manually trigger a full backup or restore MySQL databases, <code>/var/www</code> sites, and shared user websites (<code>/home/*/public_html</code>).</p>
                 </div>
-                <form method="POST" action="{{ url_for('system.backups') }}" class="mb-0">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <input type="hidden" name="action" value="trigger_backup">
-                    <button type="submit" class="btn btn-info text-white"><i class="fas fa-play-circle me-2"></i> Backup Now</button>
-                </form>
+                <div class="d-flex flex-wrap gap-2 align-items-center">
+                    <button type="button" class="btn btn-outline-success" onclick="openUploadRestoreModal()">
+                        <i class="fas fa-upload me-1"></i> Upload &amp; Restore
+                    </button>
+                    <button type="button" class="btn btn-outline-secondary" onclick="openBackupLogModal()">
+                        <i class="fas fa-file-alt me-1"></i> View Log
+                    </button>
+                    <form method="POST" action="{{ url_for('system.backups') }}" class="mb-0">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <input type="hidden" name="action" value="trigger_backup">
+                        <button type="submit" class="btn btn-info text-white"><i class="fas fa-play-circle me-2"></i> Backup Now</button>
+                    </form>
+                </div>
             </div>
         </div>
+    </div>
+</div>
+
+<div id="restoreStatusBanner" class="alert d-none mb-4 shadow-sm" role="alert">
+    <div class="d-flex align-items-center justify-content-between gap-3">
+        <div class="d-flex align-items-center gap-2">
+            <span id="restoreStatusSpinner" class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+            <span id="restoreStatusText" class="fw-medium">Starting restore...</span>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="restoreRefreshBtn" onclick="window.location.reload()">
+            <i class="fas fa-sync-alt me-1"></i> Refresh
+        </button>
     </div>
 </div>
 
@@ -165,28 +185,44 @@
     </div>
 </div>
 
-<div class="row">
+<div class="row mb-4">
     <div class="col-12">
         <div class="card shadow-sm border-0">
-            <div class="card-header bg-white border-bottom">
+            <div class="card-header bg-white border-bottom d-flex justify-content-between align-items-center">
                 <h5 class="mb-0">Local Backups (<code>/backup</code>)</h5>
+                <span class="badge bg-light text-dark border">{{ local_backups|length }} file(s)</span>
             </div>
             <div class="card-body p-0">
                 <div class="table-responsive">
                     <table class="table table-hover mb-0">
                         <thead class="bg-light">
                             <tr>
-                                <th>Filename</th>
+                                <th>Type</th>
+                                <th>Filename &amp; Default Target</th>
                                 <th>Date Created</th>
                                 <th>Size</th>
-                                <th>Actions</th>
+                                <th class="text-end">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
                             {% for backup in local_backups %}
                             <tr>
-                                <td class="align-middle font-monospace text-primary">
-                                    {{ backup.filename }}
+                                <td class="align-middle">
+                                    {% if backup.backup_type == 'mysql' %}
+                                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle"><i class="fas fa-database me-1"></i>MySQL</span>
+                                    {% elif backup.backup_type == 'account' %}
+                                    <span class="badge bg-success-subtle text-success border border-success-subtle"><i class="fas fa-user me-1"></i>Account</span>
+                                    {% elif backup.backup_type == 'domain' %}
+                                    <span class="badge bg-info-subtle text-info border border-info-subtle"><i class="fas fa-globe me-1"></i>Domain</span>
+                                    {% else %}
+                                    <span class="badge bg-secondary-subtle text-secondary">Archive</span>
+                                    {% endif %}
+                                </td>
+                                <td class="align-middle">
+                                    <div class="font-monospace text-primary">{{ backup.filename }}</div>
+                                    {% if backup.target_name %}
+                                    <small class="text-muted">Target: <code>{{ backup.target_name }}</code></small>
+                                    {% endif %}
                                 </td>
                                 <td class="align-middle">
                                     {{ backup.date }}
@@ -194,7 +230,20 @@
                                 <td class="align-middle">
                                     {{ backup.size_mb }} MB
                                 </td>
-                                <td class="align-middle">
+                                <td class="align-middle text-end text-nowrap">
+                                    <button type="button"
+                                            class="btn btn-sm btn-outline-success me-1"
+                                            title="Restore this backup"
+                                            data-source="local"
+                                            data-identifier="{{ backup.filename }}"
+                                            data-type="{{ backup.backup_type }}"
+                                            data-target="{{ backup.target_name }}"
+                                            onclick="openRestoreFromButton(this)">
+                                        <i class="fas fa-undo me-1"></i>Restore
+                                    </button>
+                                    <a href="{{ url_for('system.backups_download', filename=backup.filename) }}" class="btn btn-sm btn-outline-primary me-1" title="Download">
+                                        <i class="fas fa-download"></i>
+                                    </a>
                                     <form method="POST" action="{{ url_for('system.backups') }}" class="mb-0 d-inline-block">
                                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                         <input type="hidden" name="action" value="delete_backup">
@@ -205,12 +254,140 @@
                             </tr>
                             {% else %}
                             <tr>
-                                <td colspan="4" class="text-center py-4 text-muted">No local backups found.</td>
+                                <td colspan="5" class="text-center py-4 text-muted">No local backups found.</td>
                             </tr>
                             {% endfor %}
                         </tbody>
                     </table>
                 </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col-12">
+        <div class="card shadow-sm border-0">
+            <div class="card-header bg-white border-bottom d-flex justify-content-between align-items-center">
+                <div>
+                    <h5 class="mb-0">Remote S3 / Spaces Backups</h5>
+                    <small class="text-muted">Browse and restore backup archives stored in your configured S3 / DigitalOcean Spaces bucket.</small>
+                </div>
+                <button type="button" class="btn btn-sm btn-outline-primary" id="loadS3Btn" onclick="loadS3Backups()">
+                    <i class="fas fa-cloud-download-alt me-1"></i> Load S3 Backups
+                </button>
+            </div>
+            <div class="card-body p-0">
+                <div id="s3ListMessage" class="px-3 py-3 text-muted small">
+                    Click <strong>Load S3 Backups</strong> to list restorable objects from your configured bucket{% if settings.s3_bucket %} (<code>{{ settings.s3_bucket }}{% if settings.s3_path %}/{{ settings.s3_path }}{% endif %}</code>){% endif %}.
+                </div>
+                <div class="table-responsive d-none" id="s3TableWrapper">
+                    <table class="table table-hover mb-0">
+                        <thead class="bg-light">
+                            <tr>
+                                <th>Type</th>
+                                <th>Object Key</th>
+                                <th>Last Modified</th>
+                                <th>Size</th>
+                                <th class="text-end">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="s3BackupsTbody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Restore Backup Modal -->
+<div class="modal fade" id="restoreBackupModal" tabindex="-1" aria-labelledby="restoreBackupModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <form id="restoreBackupForm" method="POST" action="{{ url_for('system.backups_restore') }}" enctype="multipart/form-data">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="source_type" id="restoreSourceType" value="local">
+                <input type="hidden" name="source_identifier" id="restoreSourceIdentifier" value="">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="restoreBackupModalLabel"><i class="fas fa-undo me-2 text-success"></i>Restore Backup</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div id="restoreFileInfoBox" class="alert alert-light border mb-3">
+                        <div class="small text-muted">Selected Backup Source</div>
+                        <div class="font-monospace fw-semibold text-break" id="restoreSourceDisplay">-</div>
+                    </div>
+
+                    <div id="restoreUploadFieldGroup" class="mb-3 d-none">
+                        <label class="form-label fw-bold" for="restoreUploadFile">Upload Backup File (<code>.sql</code>, <code>.sql.gz</code>, <code>.tar.gz</code>)</label>
+                        <input type="file" class="form-control" name="backup_file" id="restoreUploadFile" accept=".sql,.gz,.tar.gz">
+                    </div>
+
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-5">
+                            <label class="form-label fw-bold" for="restoreBackupType">Restore Type</label>
+                            <select class="form-select" name="backup_type" id="restoreBackupType" required onchange="updateRestoreTypeUI()">
+                                <option value="mysql">MySQL Database (.sql / .sql.gz)</option>
+                                <option value="account">Shared User Account (/home/&lt;user&gt;/public_html)</option>
+                                <option value="domain">Domain Folder (/var/www/&lt;domain&gt;)</option>
+                            </select>
+                        </div>
+                        <div class="col-md-7">
+                            <label class="form-label fw-bold" for="restoreTargetName" id="restoreTargetLabel">Target Database Name</label>
+                            <input type="text" class="form-control font-monospace" name="target_name" id="restoreTargetName" required placeholder="e.g. myapp_db">
+                            <small class="text-muted" id="restoreTargetHint">SQL dump will be imported into this MySQL database.</small>
+                        </div>
+                    </div>
+
+                    <div class="border rounded p-3 bg-light">
+                        <div class="fw-bold small text-uppercase text-muted mb-2">Restore Options</div>
+                        <div class="form-check mb-2">
+                            <input class="form-check-input" type="checkbox" id="restoreSafetyBackup" name="create_safety_backup" value="yes" checked>
+                            <label class="form-check-label" for="restoreSafetyBackup">
+                                Create pre-restore safety backup in <code>/backup/pre-restore/</code> before overwriting
+                            </label>
+                        </div>
+                        <div class="form-check mb-2" id="restoreCreateMissingGroup">
+                            <input class="form-check-input" type="checkbox" id="restoreCreateMissing" name="create_missing" value="yes" checked>
+                            <label class="form-check-label" for="restoreCreateMissing">
+                                Create target database automatically if it does not exist
+                            </label>
+                        </div>
+                        <div class="form-check d-none" id="restoreCleanReplaceGroup">
+                            <input class="form-check-input" type="checkbox" id="restoreCleanReplace" name="clean_replace" value="yes">
+                            <label class="form-check-label text-danger" for="restoreCleanReplace">
+                                Clean replace (delete existing files in target directory before extracting archive)
+                            </label>
+                        </div>
+                    </div>
+
+                    <div id="restoreModalError" class="alert alert-danger mt-3 mb-0 d-none"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-success" id="restoreSubmitBtn">
+                        <i class="fas fa-undo me-1"></i> Start Restore
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Backup Log Modal -->
+<div class="modal fade" id="backupLogModal" tabindex="-1" aria-labelledby="backupLogModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="backupLogModalLabel"><i class="fas fa-file-alt me-2 text-secondary"></i>Backup &amp; Restore Log</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body bg-dark text-light font-monospace small">
+                <pre id="backupLogContent" class="mb-0 text-light" style="white-space: pre-wrap;">Loading log...</pre>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" onclick="refreshBackupLog()"><i class="fas fa-sync-alt me-1"></i> Refresh</button>
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
             </div>
         </div>
     </div>
@@ -229,5 +406,262 @@ document.getElementById('scheduleSelect')?.addEventListener('change', function (
         hint.appendChild(code);
     }
 });
+
+function updateRestoreTypeUI() {
+    const typeSel = document.getElementById('restoreBackupType');
+    const targetLabel = document.getElementById('restoreTargetLabel');
+    const targetInput = document.getElementById('restoreTargetName');
+    const targetHint = document.getElementById('restoreTargetHint');
+    const createMissingGrp = document.getElementById('restoreCreateMissingGroup');
+    const cleanReplaceGrp = document.getElementById('restoreCleanReplaceGroup');
+
+    const btype = typeSel.value;
+    if (btype === 'mysql') {
+        targetLabel.textContent = 'Target Database Name';
+        targetInput.placeholder = 'e.g. myapp_db';
+        targetHint.textContent = 'SQL dump will be imported into this MySQL database.';
+        createMissingGrp.classList.remove('d-none');
+        cleanReplaceGrp.classList.add('d-none');
+    } else if (btype === 'account') {
+        targetLabel.textContent = 'Target Shared Username';
+        targetInput.placeholder = 'e.g. alice';
+        targetHint.textContent = 'Files will be extracted to /home/<username>/public_html with matching user ownership.';
+        createMissingGrp.classList.add('d-none');
+        cleanReplaceGrp.classList.remove('d-none');
+    } else {
+        targetLabel.textContent = 'Target Domain Folder';
+        targetInput.placeholder = 'e.g. example.com';
+        targetHint.textContent = 'Files will be extracted to /var/www/<domain>.';
+        createMissingGrp.classList.add('d-none');
+        cleanReplaceGrp.classList.remove('d-none');
+    }
+}
+
+function openRestoreModal(sourceType, identifier, backupType, targetName) {
+    document.getElementById('restoreSourceType').value = sourceType;
+    document.getElementById('restoreSourceIdentifier').value = identifier || '';
+    document.getElementById('restoreModalError').classList.add('d-none');
+    document.getElementById('restoreCleanReplace').checked = false;
+
+    const infoBox = document.getElementById('restoreFileInfoBox');
+    const uploadGrp = document.getElementById('restoreUploadFieldGroup');
+    const uploadInput = document.getElementById('restoreUploadFile');
+
+    if (sourceType === 'upload') {
+        infoBox.classList.add('d-none');
+        uploadGrp.classList.remove('d-none');
+        uploadInput.required = true;
+        uploadInput.value = '';
+    } else {
+        infoBox.classList.remove('d-none');
+        uploadGrp.classList.add('d-none');
+        uploadInput.required = false;
+        const prefix = sourceType === 's3' ? '[S3] ' : '[Local] ';
+        document.getElementById('restoreSourceDisplay').textContent = prefix + (identifier || '');
+    }
+
+    const typeSel = document.getElementById('restoreBackupType');
+    typeSel.value = (backupType === 'mysql' || backupType === 'account' || backupType === 'domain') ? backupType : 'mysql';
+    document.getElementById('restoreTargetName').value = targetName || '';
+    updateRestoreTypeUI();
+
+    const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById('restoreBackupModal'));
+    modal.show();
+}
+
+function openRestoreFromButton(btn) {
+    openRestoreModal(btn.dataset.source, btn.dataset.identifier, btn.dataset.type, btn.dataset.target);
+}
+
+function openUploadRestoreModal() {
+    openRestoreModal('upload', '', 'mysql', '');
+}
+
+document.getElementById('restoreUploadFile')?.addEventListener('change', function () {
+    const file = this.files && this.files[0];
+    if (!file) return;
+    const name = file.name;
+    const lower = name.toLowerCase();
+    const typeSel = document.getElementById('restoreBackupType');
+    const targetInput = document.getElementById('restoreTargetName');
+    const stripTs = (s) => s.replace(/-\d{8}-\d{6}$/, '').replace(/-pre-restore$/, '');
+
+    if (lower.endsWith('.sql.gz')) {
+        typeSel.value = 'mysql';
+        targetInput.value = stripTs(name.slice(0, -7));
+    } else if (lower.endsWith('.sql')) {
+        typeSel.value = 'mysql';
+        targetInput.value = stripTs(name.slice(0, -4));
+    } else if (lower.endsWith('.tar.gz')) {
+        const stem = stripTs(name.slice(0, -7));
+        typeSel.value = stem.includes('.') ? 'domain' : 'account';
+        targetInput.value = stem;
+    }
+    updateRestoreTypeUI();
+});
+
+let restorePollTimer = null;
+function showRestoreBanner(state, message) {
+    const banner = document.getElementById('restoreStatusBanner');
+    const spinner = document.getElementById('restoreStatusSpinner');
+    const textEl = document.getElementById('restoreStatusText');
+    const refreshBtn = document.getElementById('restoreRefreshBtn');
+
+    banner.className = 'alert mb-4 shadow-sm ' + (
+        state === 'completed' ? 'alert-success' : (state === 'failed' ? 'alert-danger' : 'alert-info')
+    );
+    spinner.classList.toggle('d-none', state !== 'running');
+    refreshBtn.classList.toggle('d-none', state !== 'completed');
+    textEl.textContent = message;
+}
+
+function pollRestoreJob(jobId) {
+    if (restorePollTimer) clearInterval(restorePollTimer);
+    const baseUrl = "{{ url_for('system.backups_restore_status', job_id='__JOB__') }}";
+    const statusUrl = baseUrl.replace('__JOB__', encodeURIComponent(jobId));
+
+    const checkOnce = async () => {
+        try {
+            const resp = await fetch(statusUrl, { headers: { 'Accept': 'application/json' } });
+            const data = await resp.json();
+            if (!resp.ok) {
+                clearInterval(restorePollTimer);
+                showRestoreBanner('failed', data.message || 'Unable to fetch restore status.');
+                return;
+            }
+            if (data.status === 'running') {
+                showRestoreBanner('running', data.message || 'Restore in progress...');
+            } else {
+                clearInterval(restorePollTimer);
+                showRestoreBanner(data.status, data.message || 'Restore finished.');
+            }
+        } catch (err) {
+            clearInterval(restorePollTimer);
+            showRestoreBanner('failed', 'Lost connection while polling restore status.');
+        }
+    };
+    checkOnce();
+    restorePollTimer = setInterval(checkOnce, 2000);
+}
+
+document.getElementById('restoreBackupForm')?.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    const errBox = document.getElementById('restoreModalError');
+    const submitBtn = document.getElementById('restoreSubmitBtn');
+    errBox.classList.add('d-none');
+    submitBtn.disabled = true;
+
+    try {
+        const resp = await fetch(this.action, {
+            method: 'POST',
+            headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+            body: new FormData(this),
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.success) {
+            errBox.textContent = data.message || 'Restore failed to start.';
+            errBox.classList.remove('d-none');
+            return;
+        }
+        bootstrap.Modal.getInstance(document.getElementById('restoreBackupModal'))?.hide();
+        showRestoreBanner('running', data.message || 'Restore started...');
+        if (data.job_id) pollRestoreJob(data.job_id);
+    } catch (err) {
+        errBox.textContent = 'Request failed: ' + err.message;
+        errBox.classList.remove('d-none');
+    } finally {
+        submitBtn.disabled = false;
+    }
+});
+
+async function loadS3Backups() {
+    const btn = document.getElementById('loadS3Btn');
+    const msgEl = document.getElementById('s3ListMessage');
+    const wrap = document.getElementById('s3TableWrapper');
+    const tbody = document.getElementById('s3BackupsTbody');
+
+    btn.disabled = true;
+    msgEl.className = 'px-3 py-3 text-muted small';
+    msgEl.textContent = 'Connecting to S3 / DigitalOcean Spaces...';
+    wrap.classList.add('d-none');
+    tbody.innerHTML = '';
+
+    try {
+        const resp = await fetch("{{ url_for('system.backups_s3_list') }}", { headers: { 'Accept': 'application/json' } });
+        const data = await resp.json();
+        if (!resp.ok || !data.success) {
+            msgEl.className = 'px-3 py-3 text-danger small';
+            msgEl.textContent = data.message || 'Failed to load S3 backups.';
+            return;
+        }
+        const items = data.items || [];
+        if (!items.length) {
+            msgEl.textContent = 'No backup objects found in configured S3 bucket.';
+            return;
+        }
+        msgEl.textContent = data.message;
+        for (const item of items) {
+            const tr = document.createElement('tr');
+
+            const tdType = document.createElement('td');
+            tdType.className = 'align-middle';
+            const badge = document.createElement('span');
+            badge.className = 'badge bg-light text-dark border';
+            badge.textContent = item.backup_type === 'mysql' ? 'MySQL' : (item.backup_type === 'account' ? 'Account' : (item.backup_type === 'domain' ? 'Domain' : 'Archive'));
+            tdType.appendChild(badge);
+
+            const tdKey = document.createElement('td');
+            tdKey.className = 'align-middle font-monospace text-primary';
+            tdKey.textContent = item.s3_key;
+
+            const tdDate = document.createElement('td');
+            tdDate.className = 'align-middle';
+            tdDate.textContent = item.date || '-';
+
+            const tdSize = document.createElement('td');
+            tdSize.className = 'align-middle';
+            tdSize.textContent = item.size_mb + ' MB';
+
+            const tdAct = document.createElement('td');
+            tdAct.className = 'align-middle text-end';
+            const rBtn = document.createElement('button');
+            rBtn.type = 'button';
+            rBtn.className = 'btn btn-sm btn-outline-success';
+            rBtn.innerHTML = '<i class="fas fa-undo me-1"></i>Restore';
+            rBtn.dataset.source = 's3';
+            rBtn.dataset.identifier = item.s3_key;
+            rBtn.dataset.type = item.backup_type;
+            rBtn.dataset.target = item.target_name || '';
+            rBtn.addEventListener('click', function () { openRestoreFromButton(this); });
+            tdAct.appendChild(rBtn);
+
+            tr.append(tdType, tdKey, tdDate, tdSize, tdAct);
+            tbody.appendChild(tr);
+        }
+        wrap.classList.remove('d-none');
+    } catch (err) {
+        msgEl.className = 'px-3 py-3 text-danger small';
+        msgEl.textContent = 'Error querying S3 backups: ' + err.message;
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+async function refreshBackupLog() {
+    const pre = document.getElementById('backupLogContent');
+    pre.textContent = 'Loading log...';
+    try {
+        const resp = await fetch("{{ url_for('system.backups_log') }}", { headers: { 'Accept': 'application/json' } });
+        const data = await resp.json();
+        pre.textContent = data.log || '(Log file is empty or does not exist yet)';
+    } catch (err) {
+        pre.textContent = 'Failed to load log: ' + err.message;
+    }
+}
+
+function openBackupLogModal() {
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('backupLogModal')).show();
+    refreshBackupLog();
+}
 </script>
 {% endblock %}

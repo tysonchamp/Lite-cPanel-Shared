@@ -1,9 +1,14 @@
 """Backup configuration, scheduling, and local backup management."""
 
 import os
+import re
 import json
+import pwd
 import shutil
 import subprocess
+import tarfile
+import threading
+import uuid
 from datetime import datetime
 from cron_mgr import get_raw_crontab, write_raw_crontab
 
@@ -15,6 +20,39 @@ else:
     DATA_DIR = os.path.join(BASE_DIR, 'data')
 CONFIG_FILE = os.path.join(DATA_DIR, 'backup_config.json')
 BACKUP_DIR = '/backup'
+BACKUP_LOG_FILE = '/var/log/lite-cpanel-backup.log'
+
+_TIMESTAMP_SUFFIX_RE = re.compile(r'-\d{8}-\d{6}$')
+_DB_NAME_RE = re.compile(r'^[A-Za-z0-9_$-]{1,64}$')
+_SYSTEM_DBS = frozenset({'information_schema', 'performance_schema', 'mysql', 'sys'})
+_USERNAME_RE = re.compile(r'^[a-z_][a-z0-9_-]{0,31}$')
+_DOMAIN_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$')
+
+_RESTORE_JOBS = {}
+_RESTORE_JOBS_LOCK = threading.Lock()
+
+
+def _log_backup_event(msg):
+    """Appends a timestamped message to the backup/restore log file cleanly."""
+    line = f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {msg}\n"
+    try:
+        os.makedirs(os.path.dirname(BACKUP_LOG_FILE), exist_ok=True)
+        with open(BACKUP_LOG_FILE, 'a', encoding='utf-8') as f:
+            f.write(line)
+    except OSError:
+        pass
+
+
+def get_backup_log(max_lines=150):
+    """Returns the tail of /var/log/lite-cpanel-backup.log."""
+    if not os.path.exists(BACKUP_LOG_FILE):
+        return ""
+    try:
+        with open(BACKUP_LOG_FILE, 'r', encoding='utf-8', errors='replace') as f:
+            lines = f.readlines()
+        return "".join(lines[-max_lines:])
+    except OSError as e:
+        return f"Unable to read log file: {e}"
 
 def ensure_backup_config_migrated():
     """
@@ -134,6 +172,68 @@ def trigger_manual_backup():
     except Exception as e:
         return False, f"Failed to start backup: {str(e)}"
 
+def classify_backup_filename(rel_path):
+    """
+    Infers (backup_type, default_target) from a backup path such as:
+    - mysql/mydb-20261216-020000.sql -> ('mysql', 'mydb')
+    - accounts/alice/alice-20261216-020000.tar.gz -> ('account', 'alice')
+    - example.com/example.com-20261216-020000.tar.gz -> ('domain', 'example.com')
+    """
+    norm = (rel_path or '').replace('\\', '/').lstrip('/')
+    parts = [p for p in norm.split('/') if p]
+    base = parts[-1] if parts else ''
+
+    lower = base.lower()
+    if lower.endswith('.sql.gz'):
+        stem = base[:-7]
+        inferred = _TIMESTAMP_SUFFIX_RE.sub('', stem)
+        return 'mysql', inferred
+    if lower.endswith('.sql'):
+        stem = base[:-4]
+        inferred = _TIMESTAMP_SUFFIX_RE.sub('', stem)
+        return 'mysql', inferred
+
+    if lower.endswith('.tar.gz'):
+        stem = base[:-7]
+        inferred = _TIMESTAMP_SUFFIX_RE.sub('', stem)
+        if len(parts) >= 2 and parts[0] == 'accounts':
+            return 'account', parts[1]
+        if inferred.endswith('-pre-restore'):
+            inferred = inferred[:-12]
+        return 'domain', inferred
+
+    return 'unknown', base
+
+
+def _safe_backup_path(filename):
+    """Resolves a backup path inside BACKUP_DIR, blocking traversal and symlinks."""
+    if not filename or not isinstance(filename, str):
+        return None
+    clean_rel = os.path.normpath(filename.replace('\\', '/').lstrip('/'))
+    if not clean_rel or clean_rel in ('.', '..') or clean_rel.startswith('..' + os.sep):
+        return None
+
+    abs_base = os.path.realpath(BACKUP_DIR)
+    candidate = os.path.abspath(os.path.join(abs_base, clean_rel))
+    try:
+        if os.path.commonpath([abs_base, candidate]) != abs_base or candidate == abs_base:
+            return None
+    except ValueError:
+        return None
+
+    if os.path.islink(candidate):
+        return None
+    return candidate
+
+
+def get_local_backup_filepath(filename):
+    """Returns verified absolute path for downloading or restoring a local backup."""
+    candidate = _safe_backup_path(filename)
+    if candidate and os.path.isfile(candidate):
+        return candidate
+    return None
+
+
 def get_local_backups():
     """Returns a list of backups in the /backup directory."""
     if not os.path.exists(BACKUP_DIR):
@@ -142,15 +242,19 @@ def get_local_backups():
     backups = []
     for root, dirs, files in os.walk(BACKUP_DIR):
         for f in files:
-            if f.endswith('.tar.gz') or f.endswith('.sql'):
+            lower = f.lower()
+            if lower.endswith('.tar.gz') or lower.endswith('.sql') or lower.endswith('.sql.gz'):
                 filepath = os.path.join(root, f)
-                rel_path = os.path.relpath(filepath, BACKUP_DIR)
-                stat = os.stat(filepath)
+                rel_path = os.path.relpath(filepath, BACKUP_DIR).replace('\\', '/')
+                btype, target = classify_backup_filename(rel_path)
+                stat_res = os.stat(filepath)
                 backups.append({
                     'filename': rel_path,
                     'path': filepath,
-                    'size_mb': round(stat.st_size / (1024 * 1024), 2),
-                    'date': datetime.fromtimestamp(stat.st_mtime).strftime('%Y-%m-%d %H:%M:%S')
+                    'backup_type': btype,
+                    'target_name': target,
+                    'size_mb': round(stat_res.st_size / (1024 * 1024), 2),
+                    'date': datetime.fromtimestamp(stat_res.st_mtime).strftime('%Y-%m-%d %H:%M:%S')
                 })
             
     # Sort newest first
@@ -159,17 +263,556 @@ def get_local_backups():
 
 def delete_local_backup(filename):
     """Deletes a local backup file safely."""
-    # Prevent directory traversal outside BACKUP_DIR
-    safe_rel_path = os.path.normpath(filename.lstrip('/'))
-    filepath = os.path.join(BACKUP_DIR, safe_rel_path)
-    
-    if not filepath.startswith(os.path.normpath(BACKUP_DIR) + os.sep):
+    filepath = _safe_backup_path(filename)
+    if not filepath:
         return False, "Invalid backup path."
     
     if os.path.exists(filepath):
         try:
             os.remove(filepath)
-            return True, f"Backup {safe_rel_path} deleted."
+            return True, f"Backup {os.path.relpath(filepath, os.path.realpath(BACKUP_DIR))} deleted."
         except Exception as e:
             return False, f"Error deleting backup: {str(e)}"
     return False, "Backup not found."
+
+
+def _detect_tar_strip_prefix(member_names, candidate_prefixes):
+    """Picks a shared top-level prefix to strip when every member sits beneath it."""
+    non_empty = [m for m in member_names if m]
+    if not non_empty:
+        return None
+    for prefix in candidate_prefixes:
+        clean = (prefix or '').strip('/')
+        if not clean:
+            continue
+        if all(m == clean or m.startswith(clean + '/') for m in non_empty):
+            return clean
+    return None
+
+
+def _validate_and_prepare_tar_members(tar, dest_dir, candidate_prefixes):
+    """
+    Validates every tar member against tar-slip, unsafe symlinks/hardlinks,
+    and special device nodes BEFORE extracting anything.
+    Returns (strip_prefix, [(member, rel_dest_path), ...]).
+    """
+    real_dest = os.path.realpath(dest_dir)
+    normalized = []
+    for member in tar.getmembers():
+        if member.isdev() or member.isfifo():
+            raise ValueError(f"Refusing to extract special device/FIFO entry: {member.name}")
+        raw_name = (member.name or '').replace('\\', '/')
+        if raw_name.startswith('/'):
+            raise ValueError(f"Unsafe absolute path in archive: {member.name}")
+        while raw_name.startswith('./'):
+            raw_name = raw_name[2:]
+        raw_name = raw_name.rstrip('/')
+        if raw_name in ('', '.'):
+            continue
+        parts = [p for p in raw_name.split('/') if p and p != '.']
+        if any(p == '..' for p in parts):
+            raise ValueError(f"Unsafe path traversal in archive: {member.name}")
+        normalized.append((member, '/'.join(parts)))
+
+    strip_prefix = _detect_tar_strip_prefix([n for _, n in normalized], candidate_prefixes)
+
+    prepared = []
+    for member, norm_name in normalized:
+        rel_name = norm_name
+        if strip_prefix:
+            if norm_name == strip_prefix:
+                continue
+            rel_name = norm_name[len(strip_prefix) + 1:]
+        if not rel_name:
+            continue
+
+        rel_parts = [p for p in rel_name.split('/') if p and p != '.']
+        if any(p == '..' for p in rel_parts):
+            raise ValueError(f"Unsafe relative path after prefix strip: {member.name}")
+
+        target_path = os.path.abspath(os.path.join(real_dest, *rel_parts))
+        if os.path.commonpath([real_dest, target_path]) != real_dest or target_path == real_dest:
+            raise ValueError(f"Archive entry escapes destination: {member.name}")
+
+        if member.issym() or member.islnk():
+            link_raw = (member.linkname or '').replace('\\', '/')
+            if not link_raw or link_raw.startswith('/'):
+                raise ValueError(f"Unsafe absolute link target in archive: {member.name} -> {member.linkname}")
+            if member.issym():
+                link_resolved = os.path.abspath(os.path.join(os.path.dirname(target_path), link_raw))
+            else:
+                if strip_prefix and (link_raw == strip_prefix or link_raw.startswith(strip_prefix + '/')):
+                    link_raw = link_raw[len(strip_prefix) + 1:]
+                link_resolved = os.path.abspath(os.path.join(real_dest, link_raw))
+            if os.path.commonpath([real_dest, link_resolved]) != real_dest:
+                raise ValueError(f"Archive link escapes destination: {member.name} -> {member.linkname}")
+            resolved_linkname = link_raw
+        else:
+            resolved_linkname = None
+
+        prepared.append((member, target_path, resolved_linkname))
+    return prepared
+
+
+def _apply_ownership(path, owner_uid, owner_gid):
+    """Changes ownership without following symlinks when running as root."""
+    if owner_uid is None or owner_gid is None or os.geteuid() != 0:
+        return
+    try:
+        os.lchown(path, owner_uid, owner_gid)
+    except OSError:
+        pass
+
+
+def _extract_tar_safely(tar_path, dest_dir, candidate_prefixes, owner_uid=None, owner_gid=None, clean_replace=False):
+    """Safely extracts a .tar.gz archive into `dest_dir` with optional clean replace and chown."""
+    os.makedirs(dest_dir, mode=0o755, exist_ok=True)
+    _apply_ownership(dest_dir, owner_uid, owner_gid)
+
+    with tarfile.open(tar_path, 'r:gz') as tar:
+        prepared = _validate_and_prepare_tar_members(tar, dest_dir, candidate_prefixes)
+
+        if clean_replace:
+            for entry in os.listdir(dest_dir):
+                entry_path = os.path.join(dest_dir, entry)
+                if os.path.islink(entry_path) or os.path.isfile(entry_path):
+                    os.unlink(entry_path)
+                elif os.path.isdir(entry_path):
+                    shutil.rmtree(entry_path)
+
+        dir_modes = []
+        for member, target_path, resolved_linkname in prepared:
+            parent_dir = os.path.dirname(target_path)
+            if not os.path.exists(parent_dir):
+                os.makedirs(parent_dir, mode=0o755, exist_ok=True)
+                _apply_ownership(parent_dir, owner_uid, owner_gid)
+
+            if member.isdir():
+                os.makedirs(target_path, exist_ok=True)
+                _apply_ownership(target_path, owner_uid, owner_gid)
+                dir_modes.append((target_path, (member.mode & 0o777) or 0o755))
+            elif member.issym():
+                if os.path.lexists(target_path):
+                    if os.path.isdir(target_path) and not os.path.islink(target_path):
+                        shutil.rmtree(target_path)
+                    else:
+                        os.unlink(target_path)
+                os.symlink(resolved_linkname, target_path)
+                _apply_ownership(target_path, owner_uid, owner_gid)
+            elif member.islnk():
+                real_dest = os.path.realpath(dest_dir)
+                link_src = os.path.abspath(os.path.join(real_dest, resolved_linkname))
+                if os.path.lexists(target_path):
+                    os.unlink(target_path)
+                if os.path.exists(link_src):
+                    os.link(link_src, target_path)
+                    _apply_ownership(target_path, owner_uid, owner_gid)
+            elif member.isreg():
+                src_fp = tar.extractfile(member)
+                if src_fp is None:
+                    continue
+                if os.path.islink(target_path):
+                    os.unlink(target_path)
+                with src_fp, open(target_path, 'wb') as out_fp:
+                    shutil.copyfileobj(src_fp, out_fp, length=1024 * 1024)
+                mode = (member.mode & 0o777) or 0o644
+                os.chmod(target_path, mode)
+                _apply_ownership(target_path, owner_uid, owner_gid)
+
+        # Apply directory modes bottom-up so read-only dir permissions don't block child writes
+        for dir_path, mode in reversed(dir_modes):
+            try:
+                os.chmod(dir_path, mode)
+            except OSError:
+                pass
+
+
+def _create_safety_tar_backup(source_dir, label, arcname):
+    """Creates a pre-restore tar.gz snapshot under /backup/pre-restore."""
+    if not os.path.isdir(source_dir):
+        return None
+    ts = datetime.now().strftime('%Y%m%d-%H%M%S')
+    pre_dir = os.path.join(BACKUP_DIR, 'pre-restore')
+    os.makedirs(pre_dir, exist_ok=True)
+    out_path = os.path.join(pre_dir, f"{label}-pre-restore-{ts}.tar.gz")
+    with tarfile.open(out_path, 'w:gz') as tar:
+        tar.add(source_dir, arcname=arcname)
+    return out_path
+
+
+def _create_safety_sql_backup(db_name):
+    """Dumps existing MySQL database before restoring over it."""
+    import database_mgr
+    conn = database_mgr.get_mysql_connection()
+    if not conn:
+        return None
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute("SHOW DATABASES LIKE %s", (db_name,))
+            if not cursor.fetchone():
+                return None
+    finally:
+        conn.close()
+
+    dump_bin = shutil.which('mysqldump') or shutil.which('mariadb-dump')
+    if not dump_bin:
+        return None
+    ts = datetime.now().strftime('%Y%m%d-%H%M%S')
+    pre_dir = os.path.join(BACKUP_DIR, 'pre-restore')
+    os.makedirs(pre_dir, exist_ok=True)
+    out_path = os.path.join(pre_dir, f"{db_name}-pre-restore-{ts}.sql")
+    cnf_path = database_mgr._create_mysql_defaults_file()
+    try:
+        with open(out_path, 'w', encoding='utf-8') as sql_out:
+            subprocess.run(
+                [dump_bin, f"--defaults-extra-file={cnf_path}", db_name],
+                stdout=sql_out,
+                stderr=subprocess.PIPE,
+                check=True,
+            )
+        return out_path
+    finally:
+        if cnf_path and os.path.exists(cnf_path):
+            try:
+                os.remove(cnf_path)
+            except OSError:
+                pass
+
+
+def restore_mysql_backup(sql_path, target_db, create_missing=True, create_safety_backup=False):
+    """Restores a .sql or .sql.gz backup into `target_db`."""
+    import database_mgr
+    target_db = (target_db or '').strip()
+    if not target_db or not _DB_NAME_RE.match(target_db) or target_db.lower() in _SYSTEM_DBS:
+        return False, "Invalid target database name."
+
+    if not os.path.isfile(sql_path):
+        return False, f"Backup file not found: {sql_path}"
+
+    safety_path = None
+    try:
+        if create_safety_backup:
+            safety_path = _create_safety_sql_backup(target_db)
+
+        if create_missing:
+            conn = database_mgr.get_mysql_connection()
+            if not conn:
+                return False, "Could not connect to MySQL/MariaDB server."
+            try:
+                with conn.cursor() as cursor:
+                    cursor.execute(
+                        f"CREATE DATABASE IF NOT EXISTS `{target_db}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+                    )
+                conn.commit()
+            finally:
+                conn.close()
+
+        ok, msg = database_mgr.import_database_file(
+            target_db,
+            sql_path,
+            role='admin',
+            disable_fk=True,
+        )
+        if ok and safety_path:
+            msg = f"{msg} (Pre-restore backup saved: {os.path.relpath(safety_path, BACKUP_DIR)})"
+        return ok, msg
+    except Exception as e:
+        return False, f"Database restore failed: {e}"
+
+
+def restore_account_backup(tar_path, target_user, source_user=None, clean_replace=False, create_safety_backup=False):
+    """Restores a shared user archive into `/home/<target_user>/public_html` preserving user ownership."""
+    target_user = (target_user or '').strip()
+    if not target_user or not _USERNAME_RE.match(target_user):
+        return False, "Invalid target username."
+
+    user_home = os.path.join('/home', target_user)
+    if not os.path.isdir(user_home) or os.path.islink(user_home):
+        return False, f"Home directory '/home/{target_user}' does not exist."
+
+    try:
+        pw = pwd.getpwnam(target_user)
+        uid, gid = pw.pw_uid, pw.pw_gid
+    except KeyError:
+        stat_home = os.stat(user_home)
+        uid, gid = stat_home.st_uid, stat_home.st_gid
+
+    dest_dir = os.path.join(user_home, 'public_html')
+    candidates = [
+        f"{target_user}/public_html",
+        f"{source_user}/public_html" if source_user else "",
+        "public_html",
+        target_user,
+        source_user or "",
+    ]
+    safety_path = None
+    try:
+        if create_safety_backup and os.path.isdir(dest_dir):
+            safety_path = _create_safety_tar_backup(dest_dir, target_user, os.path.join(target_user, 'public_html'))
+        _extract_tar_safely(
+            tar_path,
+            dest_dir,
+            candidates,
+            owner_uid=uid,
+            owner_gid=gid,
+            clean_replace=clean_replace,
+        )
+        msg = f"Restored files to /home/{target_user}/public_html (owner {target_user})."
+        if safety_path:
+            msg += f" Pre-restore backup: {os.path.relpath(safety_path, BACKUP_DIR)}"
+        return True, msg
+    except Exception as e:
+        return False, f"Account restore failed: {e}"
+
+
+def restore_domain_backup(tar_path, target_domain, source_domain=None, clean_replace=False, create_safety_backup=False):
+    """Restores a `/var/www` domain archive into `/var/www/<target_domain>`."""
+    target_domain = (target_domain or '').strip()
+    if not target_domain or target_domain in ('.', '..', 'html') or '..' in target_domain or not _DOMAIN_RE.match(target_domain):
+        return False, "Invalid target domain name."
+
+    dest_dir = os.path.join('/var/www', target_domain)
+    uid = gid = None
+    if os.path.isdir(dest_dir):
+        st = os.stat(dest_dir)
+        uid, gid = st.st_uid, st.st_gid
+    else:
+        try:
+            www_pw = pwd.getpwnam('www-data')
+            uid, gid = www_pw.pw_uid, www_pw.pw_gid
+        except KeyError:
+            pass
+
+    candidates = [target_domain, source_domain or ""]
+    safety_path = None
+    try:
+        if create_safety_backup and os.path.isdir(dest_dir):
+            safety_path = _create_safety_tar_backup(dest_dir, target_domain, target_domain)
+        _extract_tar_safely(
+            tar_path,
+            dest_dir,
+            candidates,
+            owner_uid=uid,
+            owner_gid=gid,
+            clean_replace=clean_replace,
+        )
+        msg = f"Restored files to /var/www/{target_domain}."
+        if safety_path:
+            msg += f" Pre-restore backup: {os.path.relpath(safety_path, BACKUP_DIR)}"
+        return True, msg
+    except Exception as e:
+        return False, f"Domain restore failed: {e}"
+
+
+def list_s3_backups():
+    """Lists restorable backup objects stored in the configured S3 / Spaces bucket."""
+    settings = get_backup_settings()
+    if not settings.get('s3_bucket') or not settings.get('s3_access_key') or not settings.get('s3_secret_key'):
+        return False, "S3 / Spaces credentials are not configured.", []
+    try:
+        import boto3
+    except ImportError:
+        return False, "boto3 is not installed. Run 'pip install boto3' first.", []
+
+    import run_backup
+    endpoint = (settings.get('s3_endpoint') or '').strip() or None
+    bucket = (settings.get('s3_bucket') or '').strip()
+    region = (settings.get('s3_region') or '').strip() or None
+    s3_prefix = run_backup.normalize_s3_prefix(settings.get('s3_path', ''))
+    list_prefix = f"{s3_prefix}/" if s3_prefix else ""
+
+    try:
+        session = boto3.session.Session()
+        client = session.client(
+            's3',
+            region_name=region,
+            endpoint_url=endpoint,
+            aws_access_key_id=settings.get('s3_access_key'),
+            aws_secret_access_key=settings.get('s3_secret_key'),
+        )
+        paginator = client.get_paginator('list_objects_v2')
+        items = []
+        for page in paginator.paginate(Bucket=bucket, Prefix=list_prefix):
+            for obj in page.get('Contents', []):
+                key = obj.get('Key', '')
+                lower = key.lower()
+                if not (lower.endswith('.tar.gz') or lower.endswith('.sql') or lower.endswith('.sql.gz')):
+                    continue
+                rel = key[len(list_prefix):] if (list_prefix and key.startswith(list_prefix)) else key
+                btype, target = classify_backup_filename(rel)
+                last_mod = obj.get('LastModified')
+                date_str = last_mod.strftime('%Y-%m-%d %H:%M:%S') if last_mod else ''
+                items.append({
+                    's3_key': key,
+                    'filename': rel,
+                    'backup_type': btype,
+                    'target_name': target,
+                    'size_mb': round((obj.get('Size') or 0) / (1024 * 1024), 2),
+                    'date': date_str,
+                })
+        items.sort(key=lambda x: x['date'], reverse=True)
+        return True, f"Found {len(items)} backup object(s) in '{bucket}'.", items
+    except Exception as e:
+        return False, f"Failed to list S3 backups: {e}", []
+
+
+def _prune_old_restore_jobs(max_jobs=30):
+    if len(_RESTORE_JOBS) <= max_jobs:
+        return
+    ordered = sorted(_RESTORE_JOBS.items(), key=lambda kv: kv[1].get('created_ts', 0))
+    for k, v in ordered[:-max_jobs]:
+        if v.get('status') != 'running':
+            _RESTORE_JOBS.pop(k, None)
+
+
+def start_restore_job(
+    source_type,
+    backup_type,
+    target_name,
+    source_identifier,
+    clean_replace=False,
+    create_missing=True,
+    create_safety_backup=False,
+    cleanup_source=False,
+):
+    """
+    Launches a background backup restore job so large DB dumps / web archives never hit proxy timeouts.
+    `source_type` is one of: 'local', 's3', 'upload'.
+    """
+    if source_type not in ('local', 's3', 'upload'):
+        return False, None, "Invalid restore source type."
+    if backup_type not in ('mysql', 'account', 'domain'):
+        return False, None, "Unsupported backup type. Choose Database (MySQL), User Account, or Domain."
+
+    local_path = None
+    display_name = source_identifier
+    source_hint = None
+
+    if source_type == 'local':
+        local_path = get_local_backup_filepath(source_identifier)
+        if not local_path:
+            return False, None, "Local backup file not found or invalid."
+        _, source_hint = classify_backup_filename(source_identifier)
+    elif source_type == 'upload':
+        if not source_identifier or not os.path.isfile(source_identifier):
+            return False, None, "Uploaded backup file not found."
+        local_path = source_identifier
+        display_name = os.path.basename(source_identifier)
+    elif source_type == 's3':
+        if not source_identifier or '..' in source_identifier.split('/'):
+            return False, None, "Invalid S3 object key."
+        settings = get_backup_settings()
+        if not settings.get('s3_bucket') or not settings.get('s3_access_key') or not settings.get('s3_secret_key'):
+            return False, None, "S3 / Spaces credentials are not configured."
+        _, source_hint = classify_backup_filename(source_identifier)
+
+    # Pre-validate target name synchronously for immediate user feedback
+    target_clean = (target_name or '').strip()
+    if backup_type == 'mysql':
+        if not target_clean or not _DB_NAME_RE.match(target_clean) or target_clean.lower() in _SYSTEM_DBS:
+            return False, None, "Invalid target MySQL database name."
+    elif backup_type == 'account':
+        if not target_clean or not _USERNAME_RE.match(target_clean):
+            return False, None, "Invalid target shared username."
+        user_home = os.path.join('/home', target_clean)
+        if not os.path.isdir(user_home) or os.path.islink(user_home):
+            return False, None, f"Shared user home '/home/{target_clean}' does not exist."
+    elif backup_type == 'domain':
+        if not target_clean or target_clean in ('.', '..', 'html') or '..' in target_clean or not _DOMAIN_RE.match(target_clean):
+            return False, None, "Invalid target domain name."
+
+    job_id = uuid.uuid4().hex
+    now_dt = datetime.now()
+    with _RESTORE_JOBS_LOCK:
+        _prune_old_restore_jobs()
+        _RESTORE_JOBS[job_id] = {
+            'job_id': job_id,
+            'status': 'running',
+            'source_type': source_type,
+            'backup_type': backup_type,
+            'target_name': target_clean,
+            'filename': display_name,
+            'message': f"Restoring {display_name} -> {target_clean}...",
+            'started_at': now_dt.strftime('%Y-%m-%d %H:%M:%S'),
+            'finished_at': None,
+            'created_ts': now_dt.timestamp(),
+        }
+
+    def _worker():
+        tmp_s3_path = None
+        ok = False
+        msg = "Restore failed."
+        try:
+            _log_backup_event(f"Starting restore ({source_type}/{backup_type}): {display_name} -> {target_clean}")
+            work_path = local_path
+            if source_type == 's3':
+                import boto3
+                settings = get_backup_settings()
+                endpoint = (settings.get('s3_endpoint') or '').strip() or None
+                bucket = (settings.get('s3_bucket') or '').strip()
+                region = (settings.get('s3_region') or '').strip() or None
+                os.makedirs('/tmp/lite_cpanel_restore', exist_ok=True)
+                ext = '.tar.gz' if source_identifier.lower().endswith('.tar.gz') else ('.sql.gz' if source_identifier.lower().endswith('.sql.gz') else '.sql')
+                tmp_s3_path = os.path.join('/tmp/lite_cpanel_restore', f"s3_{job_id}{ext}")
+                client = boto3.session.Session().client(
+                    's3',
+                    region_name=region,
+                    endpoint_url=endpoint,
+                    aws_access_key_id=settings.get('s3_access_key'),
+                    aws_secret_access_key=settings.get('s3_secret_key'),
+                )
+                _log_backup_event(f"Downloading s3://{bucket}/{source_identifier}...")
+                client.download_file(bucket, source_identifier, tmp_s3_path)
+                work_path = tmp_s3_path
+
+            if backup_type == 'mysql':
+                ok, msg = restore_mysql_backup(
+                    work_path,
+                    target_clean,
+                    create_missing=create_missing,
+                    create_safety_backup=create_safety_backup,
+                )
+            elif backup_type == 'account':
+                ok, msg = restore_account_backup(
+                    work_path,
+                    target_clean,
+                    source_user=source_hint,
+                    clean_replace=clean_replace,
+                    create_safety_backup=create_safety_backup,
+                )
+            elif backup_type == 'domain':
+                ok, msg = restore_domain_backup(
+                    work_path,
+                    target_clean,
+                    source_domain=source_hint,
+                    clean_replace=clean_replace,
+                    create_safety_backup=create_safety_backup,
+                )
+        except Exception as e:
+            ok = False
+            msg = f"Restore failed: {e}"
+        finally:
+            for cleanup_p in (tmp_s3_path, local_path if cleanup_source else None):
+                if cleanup_p and os.path.exists(cleanup_p):
+                    try:
+                        os.remove(cleanup_p)
+                    except OSError:
+                        pass
+            _log_backup_event(f"Restore {'completed' if ok else 'failed'} ({target_clean}): {msg}")
+            with _RESTORE_JOBS_LOCK:
+                job = _RESTORE_JOBS.get(job_id)
+                if job:
+                    job['status'] = 'completed' if ok else 'failed'
+                    job['message'] = msg
+                    job['finished_at'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
+    t = threading.Thread(target=_worker, daemon=True)
+    t.start()
+    return True, job_id, f"Restore started in background for '{target_clean}'."
+
+
+def get_restore_job_status(job_id):
+    """Returns status dictionary for a restore job ID."""
+    with _RESTORE_JOBS_LOCK:
+        job = _RESTORE_JOBS.get(job_id)
+        return dict(job) if job else None
