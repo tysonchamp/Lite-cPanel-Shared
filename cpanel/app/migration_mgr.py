@@ -625,7 +625,7 @@ conn = sqlite3.connect(DB_PATH)
 conn.row_factory = sqlite3.Row
 cur = conn.cursor()
 
-for row in cur.execute("SELECT * FROM plans"):
+for row in cur.execute("SELECT * FROM plans").fetchall():
     keys = row.keys()
     result["plans"][row["name"]] = {
         "max_domains": row["max_domains"],
@@ -960,7 +960,7 @@ if ip_res.returncode == 0:
         manifest["source_ip"] = m.group(1)
 
 all_plans = {}
-for row in cur.execute("SELECT * FROM plans"):
+for row in cur.execute("SELECT * FROM plans").fetchall():
     keys = row.keys()
     all_plans[row["name"]] = {
         "max_domains": row["max_domains"],
@@ -997,7 +997,7 @@ def export_dns_zone(domain):
     if not z:
         return None
     recs = []
-    for r in cur.execute("SELECT name, type, value, ttl, priority, weight, port FROM dns_records WHERE zone_id = ?", (z["id"],)):
+    for r in cur.execute("SELECT name, type, value, ttl, priority, weight, port FROM dns_records WHERE zone_id = ?", (z["id"],)).fetchall():
         recs.append({
             "name": r["name"],
             "type": r["type"],
@@ -1023,7 +1023,7 @@ def export_dns_zone(domain):
 
 if OPTS.get("include_root_dns"):
     try:
-        for row in cur.execute("SELECT domain FROM dns_zones WHERE owner_username = 'root' OR owner_username IS NULL"):
+        for row in cur.execute("SELECT domain FROM dns_zones WHERE owner_username = 'root' OR owner_username IS NULL").fetchall():
             zobj = export_dns_zone(row["domain"])
             if zobj:
                 manifest["root_dns_zones"].append(zobj)
@@ -1085,7 +1085,7 @@ try:
 except Exception:
     pass
 
-for urow in cur.execute("SELECT * FROM users"):
+for urow in cur.execute("SELECT * FROM users").fetchall():
     uname = urow["username"]
     if SELECTED_USERS and uname not in SELECTED_USERS:
         continue
@@ -1098,7 +1098,7 @@ for urow in cur.execute("SELECT * FROM users"):
     main_type = urow["main_domain_type"] if "main_domain_type" in ukeys and urow["main_domain_type"] else "domains"
 
     resources = {"domains": [], "databases": [], "mongodb": [], "nextjs_apps": [], "docker_apps": []}
-    for rr in cur.execute("SELECT resource_type, resource_name FROM user_resources WHERE username = ?", (uname,)):
+    for rr in cur.execute("SELECT resource_type, resource_name FROM user_resources WHERE username = ?", (uname,)).fetchall():
         rt = rr["resource_type"]
         if rt in resources:
             resources[rt].append(rr["resource_name"])
@@ -1185,7 +1185,7 @@ for urow in cur.execute("SELECT * FROM users"):
     dns_zones = []
     if OPTS.get("transfer_dns", True):
         try:
-            for zr in cur.execute("SELECT domain FROM dns_zones WHERE owner_username = ?", (uname,)):
+            for zr in cur.execute("SELECT domain FROM dns_zones WHERE owner_username = ?", (uname,)).fetchall():
                 zobj = export_dns_zone(zr["domain"])
                 if zobj:
                     dns_zones.append(zobj)
