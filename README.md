@@ -179,6 +179,11 @@ It bundles a full automated LAMP/LEMP stack installer alongside a browser-based 
 - **Local & Remote Storage** — Retain local `/backup` archives with day-based cleanup rules, or upload to remote FTP servers and S3 / DigitalOcean Spaces with configurable folder prefix (`s3_path`) and automated S3 expiration cleanup (`s3_retention_days`)
 - **Full Restore Engine** — Restore MySQL databases (with optional auto-create DB and foreign-key safety), shared user accounts (preserving `<user>:<user>` ownership), or `/var/www` domains from **Local Backups**, **Remote S3 / Spaces**, or **Upload & Restore** archives — with Tar-Slip/symlink validation, Merge vs. Clean Replace modes, optional pre-restore safety snapshots (`/backup/pre-restore/`), direct backup downloads, and an in-panel log viewer
 
+### 🚚 Lite cPanel to Lite cPanel Data Migration *(Admin only)*
+- **Direct Server-to-Server SSH Transfer (`/admin/migration`)** — Connect from a new Lite cPanel server to an old Lite cPanel server via SSH (Password, Server Ed25519 Migration Key, or Custom Private Key), scan plans, accounts, home sizes, databases, SSL, and conflicts, and transfer selected accounts or the full server with live progress and streaming logs
+- **Complete Account & Service Fidelity** — Transfers hosting plans (`cgroups v2` + quotas), Linux users & shadow password hashes, `/home/<user>` files via `rsync` (with `tar`-over-SSH fallback) and `lchown` ownership fix, Nginx/Apache vhosts (with automatic PHP-FPM version fallback and Next.js/Docker port remapping), Let's Encrypt SSL certs, MySQL/MariaDB dumps + users & grants, MongoDB archives, Pure-FTPd accounts, cron jobs, BIND9 DNS zones (with automatic old-IP -> new-IP `A` record rewriting), Git CI/CD repos & deploy keys, and user isolation state
+- **Portable Migration Bundles** — Export selected accounts and server-wide settings into a `.tar.gz` migration archive (`/backup/migrations/`) and preview/import it on any target Lite cPanel server even without direct server-to-server SSH connectivity
+
 ### 🔄 Panel Updater
 - Built-in updater to seamlessly pull the latest features and bug fixes via Git directly from the UI
 
@@ -342,6 +347,7 @@ Lite-cPanel-Shared/
 │       ├── settings_mgr.py     # Core server config editor & log viewer
 │       ├── cron_mgr.py         # Per-user cron job scheduling
 │       ├── backup_mgr.py       # Automated Backup Manager (Local, FTP, S3)
+│       ├── migration_mgr.py    # Lite cPanel to Lite cPanel SSH & bundle migration engine
 │       ├── run_backup.py       # Scheduled backup runner
 │       ├── terminal_mgr.py     # Web-based root terminal via WebSockets
 │       ├── updater_mgr.py      # Git-based automated panel updater
@@ -355,6 +361,7 @@ Lite-cPanel-Shared/
 │       │   ├── routes_domains.py
 │       │   ├── routes_dns.py
 │       │   ├── routes_filemanager.py
+│       │   ├── routes_migration.py
 │       │   ├── routes_nextjs.py
 │       │   ├── routes_php.py
 │       │   ├── routes_system.py
@@ -389,7 +396,8 @@ Lite-cPanel-Shared/
 │           ├── settings.html
 │           ├── admin_plans.html
 │           ├── admin_users.html
-│           └── admin_isolation.html
+│           ├── admin_isolation.html
+│           └── admin_migration.html
 ├── screenshot.png
 └── README.md
 ```

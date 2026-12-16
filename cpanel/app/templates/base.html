@@ -433,6 +433,9 @@
         <a href="{{ url_for('system.backups') }}" class="{{ 'active' if ep == 'system.backups' else '' }}">
             <i class="fas fa-cloud-upload-alt"></i> Backups
         </a>
+        <a href="{{ url_for('migration.admin_migration') }}" class="{{ 'active' if ep.startswith('migration.') else '' }}">
+            <i class="fas fa-exchange-alt text-info"></i> Server Migration
+        </a>
         <a href="{{ url_for('system.firewall') }}" class="{{ 'active' if ep == 'system.firewall' else '' }}">
             <i class="fas fa-shield-alt"></i> Firewall
         </a>

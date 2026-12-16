@@ -1,0 +1,886 @@
+{% extends 'base.html' %}
+{% block header_title %}Lite cPanel to Lite cPanel Migration{% endblock %}
+
+{% block extra_head %}
+<style>
+    .mig-hero {
+        background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 60%, #2563eb 100%);
+        color: #fff;
+        border-radius: 14px;
+        padding: 20px 24px;
+    }
+    .mig-console {
+        background: #0b1120;
+        color: #e2e8f0;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 0.78rem;
+        line-height: 1.48;
+        border-radius: 12px;
+        padding: 14px 16px;
+        max-height: 340px;
+        overflow-y: auto;
+        white-space: pre-wrap;
+        word-break: break-word;
+        border: 1px solid #1e293b;
+    }
+    .mig-badge-pill {
+        background: rgba(255, 255, 255, 0.14);
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        border-radius: 999px;
+        padding: 4px 12px;
+        font-size: 0.76rem;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="mig-hero mb-4 d-flex flex-wrap justify-content-between align-items-center gap-3 shadow-sm">
+    <div>
+        <div class="d-flex flex-wrap gap-2 mb-2">
+            <span class="mig-badge-pill"><i class="fas fa-exchange-alt"></i> Server-to-Server Transfer</span>
+            <span class="mig-badge-pill"><i class="fas fa-server"></i> Target IP: {{ local_inv.ip or 'Auto' }}</span>
+            <span class="mig-badge-pill"><i class="fab fa-php"></i> PHP: {{ local_inv.php_versions|join(', ') or 'Default' }}</span>
+        </div>
+        <h5 class="mb-1 fw-bold">Lite cPanel &rarr; Lite cPanel Data Migration Tool</h5>
+        <p class="mb-0 small opacity-75">Transfer hosting plans, shared accounts, home files, MySQL &amp; MongoDB databases, SSL certificates, DNS zones, FTP, cron jobs, CI/CD keys, and isolation settings from an old server.</p>
+    </div>
+    <div>
+        <button type="button" class="btn btn-sm btn-light fw-semibold" onclick="openFullMigrationLog()">
+            <i class="fas fa-file-alt me-1 text-primary"></i> View Migration Log
+        </button>
+    </div>
+</div>
+
+<!-- Live Job Progress & Console (shown whenever a migration/export/import job is active) -->
+<div id="migProgressCard" class="card mb-4 border-primary d-none">
+    <div class="card-header d-flex justify-content-between align-items-center bg-primary bg-opacity-10">
+        <div class="d-flex align-items-center gap-2">
+            <span id="migJobSpinner" class="spinner-border spinner-border-sm text-primary" role="status"></span>
+            <span class="fw-bold text-primary" id="migJobTitle">Migration Running...</span>
+            <span class="badge bg-primary" id="migJobStepBadge">Initializing</span>
+        </div>
+        <span class="fw-bold font-monospace small" id="migJobPct">0%</span>
+    </div>
+    <div class="card-body">
+        <div class="progress mb-3" style="height: 10px; border-radius: 999px;">
+            <div id="migJobBar" class="progress-bar progress-bar-striped progress-bar-animated bg-primary" style="width: 0%;"></div>
+        </div>
+        <div id="migJobSummaryAlert" class="alert d-none py-2 small mb-3"></div>
+        <div id="migConsole" class="mig-console mb-3">Waiting for output...</div>
+
+        <div id="migResultsWrap" class="d-none">
+            <h6 class="fw-bold small text-uppercase text-muted mb-2">Account Transfer Summary</h6>
+            <div class="table-responsive mb-3">
+                <table class="table table-sm table-bordered align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>Account</th>
+                            <th>Status</th>
+                            <th>Details</th>
+                        </tr>
+                    </thead>
+                    <tbody id="migResultsBody"></tbody>
+                </table>
+            </div>
+        </div>
+
+        <div id="migWarningsWrap" class="d-none">
+            <h6 class="fw-bold small text-uppercase text-warning mb-2"><i class="fas fa-exclamation-triangle me-1"></i> Warnings</h6>
+            <ul id="migWarningsList" class="small text-muted mb-0 ps-3"></ul>
+        </div>
+    </div>
+</div>
+
+<!-- Navigation Tabs -->
+<ul class="nav nav-tabs mb-3" id="migrationTabs" role="tablist">
+    <li class="nav-item" role="presentation">
+        <button class="nav-link active" id="ssh-tab" data-bs-toggle="tab" data-bs-target="#sshPane" type="button" role="tab">
+            <i class="fas fa-network-wired me-1 text-primary"></i> Remote Server Transfer (SSH)
+        </button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link" id="export-tab" data-bs-toggle="tab" data-bs-target="#exportPane" type="button" role="tab">
+            <i class="fas fa-file-export me-1 text-info"></i> Export Migration Bundle
+        </button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link" id="import-tab" data-bs-toggle="tab" data-bs-target="#importPane" type="button" role="tab">
+            <i class="fas fa-file-import me-1 text-success"></i> Import Migration Bundle
+        </button>
+    </li>
+</ul>
+
+<div class="tab-content">
+    <!-- TAB 1: REMOTE SERVER TRANSFER (SSH) -->
+    <div class="tab-pane fade show active" id="sshPane" role="tabpanel">
+        <div class="card mb-4">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span><i class="fas fa-plug text-primary me-2"></i>Step 1: Connect to Old Lite cPanel Server</span>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#serverPubKeyBox">
+                    <i class="fas fa-key me-1"></i> Server SSH Public Key
+                </button>
+            </div>
+            <div class="card-body">
+                <div class="collapse mb-3" id="serverPubKeyBox">
+                    <div class="alert alert-light border small mb-0">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <strong><i class="fas fa-shield-alt text-success me-1"></i> Passwordless Transfer Key (Optional)</strong>
+                            <div class="d-flex gap-2">
+                                <button type="button" class="btn btn-xs btn-outline-primary py-0 px-2" onclick="copyPubKey()">
+                                    <i class="fas fa-copy me-1"></i> Copy Key
+                                </button>
+                                <button type="button" class="btn btn-xs btn-outline-warning py-0 px-2" onclick="regeneratePubKey()">
+                                    <i class="fas fa-sync-alt me-1"></i> Regenerate
+                                </button>
+                            </div>
+                        </div>
+                        <p class="text-muted mb-2">If password SSH login is disabled on your old server, append this key to <code>/root/.ssh/authorized_keys</code> on the old server and select <strong>This Server's Migration SSH Key</strong> below:</p>
+                        <textarea id="migrationPubKeyInput" class="form-control form-control-sm font-monospace" rows="2" readonly>{{ migration_pubkey }}</textarea>
+                    </div>
+                </div>
+
+                <div class="row g-3">
+                    <div class="col-md-4">
+                        <label class="form-label small fw-bold text-muted">Old Server IP / Hostname</label>
+                        <input type="text" id="sshHost" class="form-control" placeholder="e.g. 203.0.113.10">
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label small fw-bold text-muted">SSH Port</label>
+                        <input type="number" id="sshPort" class="form-control" value="22" min="1" max="65535">
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label small fw-bold text-muted">SSH User</label>
+                        <input type="text" id="sshUser" class="form-control" value="root">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-bold text-muted">Authentication Method</label>
+                        <select id="sshAuthMode" class="form-select" onchange="toggleSshAuthFields()">
+                            <option value="password" selected>Root / SSH Password</option>
+                            <option value="server_key">This Server's Migration SSH Key</option>
+                            <option value="private_key">Paste SSH Private Key</option>
+                        </select>
+                    </div>
+
+                    <div class="col-md-6" id="sshPasswordWrap">
+                        <label class="form-label small fw-bold text-muted">SSH Password</label>
+                        <div class="input-group">
+                            <input type="password" id="sshPassword" class="form-control" placeholder="Old server root password" autocomplete="off">
+                            <button class="btn btn-outline-secondary pw-toggle-btn" type="button" onclick="togglePasswordVisibility(this)">
+                                <i class="fas fa-eye"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="col-12 d-none" id="sshPrivateKeyWrap">
+                        <label class="form-label small fw-bold text-muted">SSH Private Key (PEM / OpenSSH)</label>
+                        <textarea id="sshPrivateKey" class="form-control font-monospace small" rows="4" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
+                    </div>
+
+                    <div class="col-12 d-flex flex-wrap justify-content-between align-items-center gap-2 pt-1">
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" id="sshResetHostKey">
+                            <label class="form-check-label small text-muted" for="sshResetHostKey">
+                                Reset cached SSH host key if old server IP was reinstalled
+                            </label>
+                        </div>
+                        <button type="button" id="scanServerBtn" class="btn btn-primary px-4" onclick="scanRemoteServer()">
+                            <i class="fas fa-search me-1"></i> Connect &amp; Scan Old Server
+                        </button>
+                    </div>
+                </div>
+                <div id="scanAlert" class="alert d-none mt-3 mb-0 py-2 small"></div>
+            </div>
+        </div>
+
+        <!-- Step 2: Scanned Source Inventory & Transfer Options -->
+        <div id="scanResultsSection" class="d-none">
+            <div class="card mb-4">
+                <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <span><i class="fas fa-list-check text-success me-2"></i>Step 2: Select Accounts &amp; Data to Transfer</span>
+                    <div id="remoteServerBadges" class="d-flex flex-wrap gap-2 small"></div>
+                </div>
+                <div class="card-body">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                        <div class="btn-group btn-group-sm">
+                            <button type="button" class="btn btn-outline-primary" onclick="selectAllRemoteAccounts(true)">Select All Accounts</button>
+                            <button type="button" class="btn btn-outline-secondary" onclick="selectAllRemoteAccounts(false)">Deselect All</button>
+                            <button type="button" class="btn btn-outline-success" onclick="selectNonConflictingAccounts()">Select New Only</button>
+                        </div>
+                        <input type="text" id="remoteAccSearch" class="form-control form-control-sm" style="max-width: 260px;" placeholder="Filter accounts or domains..." oninput="filterRemoteAccounts(this.value)">
+                    </div>
+
+                    <div class="table-responsive mb-4">
+                        <table class="table table-hover align-middle mb-0" id="remoteAccountsTable">
+                            <thead>
+                                <tr>
+                                    <th style="width: 38px;"><input type="checkbox" id="masterAccCheckbox" checked onchange="selectAllRemoteAccounts(this.checked)"></th>
+                                    <th>Account</th>
+                                    <th>Plan</th>
+                                    <th>Main Domain</th>
+                                    <th class="text-center">Resources</th>
+                                    <th class="text-end">Home Size</th>
+                                    <th class="text-center">Status</th>
+                                </tr>
+                            </thead>
+                            <tbody id="remoteAccountsBody"></tbody>
+                        </table>
+                    </div>
+
+                    <div class="row g-4">
+                        <div class="col-lg-6">
+                            <div class="border rounded p-3 h-100 bg-light bg-opacity-50">
+                                <h6 class="fw-bold small text-uppercase text-muted mb-3">Hosting Plans &amp; Server-Wide Items</h6>
+                                <div class="mb-3">
+                                    <div class="small fw-semibold mb-1">Hosting Plans</div>
+                                    <div id="remotePlansList" class="d-flex flex-wrap gap-2"></div>
+                                </div>
+                                <div id="remoteAdminDomainsWrap" class="mb-3 d-none">
+                                    <div class="small fw-semibold mb-1">Standalone Admin Domains (<code>/var/www</code>)</div>
+                                    <div id="remoteAdminDomainsList" class="d-flex flex-wrap gap-2"></div>
+                                </div>
+                                <div class="form-check mb-1">
+                                    <input class="form-check-input" type="checkbox" id="optIncludeRootDns">
+                                    <label class="form-check-label small" for="optIncludeRootDns">Transfer Root-owned BIND9 DNS Zones (<span id="rootDnsCount">0</span>)</label>
+                                </div>
+                                <div class="form-check mb-1">
+                                    <input class="form-check-input" type="checkbox" id="optIncludeDnsSettings">
+                                    <label class="form-check-label small" for="optIncludeDnsSettings">Transfer Global Nameserver Settings (NS1–NS4 &amp; Glue)</label>
+                                </div>
+                                <div class="form-check mb-1">
+                                    <input class="form-check-input" type="checkbox" id="optIncludeIsoSettings">
+                                    <label class="form-check-label small" for="optIncludeIsoSettings">Transfer Global User Isolation Policy Settings</label>
+                                </div>
+                                <div class="form-check mb-1">
+                                    <input class="form-check-input" type="checkbox" id="optIncludeCsf">
+                                    <label class="form-check-label small" for="optIncludeCsf">Merge CSF Firewall Lists (<code>csf.allow</code>, <code>csf.deny</code>, <code>csf.ignore</code>)</label>
+                                </div>
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" id="optIncludeBackupCfg">
+                                    <label class="form-check-label small" for="optIncludeBackupCfg">Transfer Backup Configuration (<code>backup_config.json</code>)</label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="col-lg-6">
+                            <div class="border rounded p-3 h-100">
+                                <h6 class="fw-bold small text-uppercase text-muted mb-3">Transfer &amp; Conflict Options</h6>
+                                <div class="row g-2 mb-3">
+                                    <div class="col-sm-6">
+                                        <label class="form-label small fw-bold">If Account / Resource Exists</label>
+                                        <select id="optConflictMode" class="form-select form-select-sm">
+                                            <option value="skip" selected>Skip Existing (Safe)</option>
+                                            <option value="overwrite">Overwrite / Merge Existing</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-sm-6">
+                                        <label class="form-label small fw-bold">New Server IP (for DNS Rewrite)</label>
+                                        <input type="text" id="optNewIp" class="form-control form-control-sm" value="{{ local_inv.ip }}" placeholder="Target server IPv4">
+                                    </div>
+                                </div>
+
+                                <div class="form-check form-switch mb-2">
+                                    <input class="form-check-input" type="checkbox" id="optRewriteIp" checked>
+                                    <label class="form-check-label small fw-semibold" for="optRewriteIp">Automatically replace Old Server IP with New Server IP in DNS A records &amp; configs</label>
+                                </div>
+
+                                <div class="row g-1 small mt-2">
+                                    <div class="col-6"><label class="form-check"><input type="checkbox" class="form-check-input" id="optFiles" checked> <span class="form-check-label">Home Files (<code>/home/*</code>)</span></label></div>
+                                    <div class="col-6"><label class="form-check"><input type="checkbox" class="form-check-input" id="optMysql" checked> <span class="form-check-label">MySQL DBs &amp; Users</span></label></div>
+                                    <div class="col-6"><label class="form-check"><input type="checkbox" class="form-check-input" id="optMongodb" checked> <span class="form-check-label">MongoDB Databases</span></label></div>
+                                    <div class="col-6"><label class="form-check"><input type="checkbox" class="form-check-input" id="optSsl" checked> <span class="form-check-label">Let's Encrypt SSL</span></label></div>
+                                    <div class="col-6"><label class="form-check"><input type="checkbox" class="form-check-input" id="optFtp" checked> <span class="form-check-label">FTP Accounts</span></label></div>
+                                    <div class="col-6"><label class="form-check"><input type="checkbox" class="form-check-input" id="optCron" checked> <span class="form-check-label">Cron Jobs</span></label></div>
+                                    <div class="col-6"><label class="form-check"><input type="checkbox" class="form-check-input" id="optDns" checked> <span class="form-check-label">Account DNS Zones</span></label></div>
+                                    <div class="col-6"><label class="form-check"><input type="checkbox" class="form-check-input" id="optCicd" checked> <span class="form-check-label">Git CI/CD &amp; Keys</span></label></div>
+                                    <div class="col-6"><label class="form-check"><input type="checkbox" class="form-check-input" id="optPasswords" checked> <span class="form-check-label">Preserve Passwords</span></label></div>
+                                    <div class="col-6"><label class="form-check"><input type="checkbox" class="form-check-input" id="optIsolation" checked> <span class="form-check-label">Preserve User Isolation</span></label></div>
+                                    <div class="col-12 mt-1"><label class="form-check"><input type="checkbox" class="form-check-input" id="optExcludeNode"> <span class="form-check-label text-muted">Exclude <code>node_modules</code> &amp; <code>.next/cache</code> (faster transfer; rebuild later via Process Manager)</span></label></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="d-flex justify-content-end mt-4">
+                        <button type="button" id="startMigBtn" class="btn btn-success btn-lg px-4" onclick="startSshMigration()">
+                            <i class="fas fa-rocket me-2"></i> Start Server Migration
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- TAB 2: EXPORT MIGRATION BUNDLE -->
+    <div class="tab-pane fade" id="exportPane" role="tabpanel">
+        <div class="row g-4">
+            <div class="col-lg-6">
+                <div class="card h-100">
+                    <div class="card-header"><i class="fas fa-box-open text-info me-2"></i>Create Portable Migration Bundle</div>
+                    <div class="card-body">
+                        <p class="small text-muted">Package selected accounts, databases, vhosts, SSL certs, DNS zones, and configs from <strong>this server</strong> into a <code>.tar.gz</code> archive in <code>/backup/migrations/</code> for offline import on another Lite cPanel server.</p>
+
+                        <div class="mb-3">
+                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                <label class="form-label small fw-bold mb-0">Accounts on This Server ({{ local_catalog.accounts|length }})</label>
+                                <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" onclick="toggleLocalExportAll()">Toggle All</button>
+                            </div>
+                            <div class="border rounded p-2" style="max-height: 220px; overflow-y: auto;">
+                                {% for acc in local_catalog.accounts %}
+                                <label class="form-check small py-1 border-bottom">
+                                    <input type="checkbox" class="form-check-input export-acc-cb" value="{{ acc.username }}" checked>
+                                    <span class="form-check-label">
+                                        <strong>{{ acc.username }}</strong>
+                                        <span class="text-muted">({{ acc.main_domain or 'no domain' }} &middot; {{ acc.domains_count }} site(s), {{ acc.mysql_count }} DB(s))</span>
+                                    </span>
+                                </label>
+                                {% else %}
+                                <div class="text-muted small py-2 text-center">No shared hosting accounts found on this server.</div>
+                                {% endfor %}
+                            </div>
+                        </div>
+
+                        <div class="row g-1 small mb-3">
+                            <div class="col-6"><label class="form-check"><input type="checkbox" class="form-check-input" id="expFiles" checked> <span class="form-check-label">Include Home Files</span></label></div>
+                            <div class="col-6"><label class="form-check"><input type="checkbox" class="form-check-input" id="expMysql" checked> <span class="form-check-label">Include MySQL Dumps</span></label></div>
+                            <div class="col-6"><label class="form-check"><input type="checkbox" class="form-check-input" id="expSsl" checked> <span class="form-check-label">Include SSL Certs</span></label></div>
+                            <div class="col-6"><label class="form-check"><input type="checkbox" class="form-check-input" id="expRootDns" checked> <span class="form-check-label">Include Root DNS Zones</span></label></div>
+                            <div class="col-6"><label class="form-check"><input type="checkbox" class="form-check-input" id="expDnsSettings" checked> <span class="form-check-label">Include NS Settings</span></label></div>
+                            <div class="col-6"><label class="form-check"><input type="checkbox" class="form-check-input" id="expIsoSettings" checked> <span class="form-check-label">Include Isolation Policy</span></label></div>
+                        </div>
+
+                        <button type="button" class="btn btn-info text-white w-100" onclick="startBundleExport()">
+                            <i class="fas fa-archive me-1"></i> Generate Migration Bundle (.tar.gz)
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-lg-6">
+                <div class="card h-100">
+                    <div class="card-header"><i class="fas fa-hdd text-secondary me-2"></i>Saved Migration Bundles</div>
+                    <div class="card-body p-0">
+                        <div class="table-responsive">
+                            <table class="table table-hover align-middle mb-0">
+                                <thead>
+                                    <tr>
+                                        <th class="ps-3">Archive</th>
+                                        <th>Size</th>
+                                        <th>Created</th>
+                                        <th class="text-end pe-3">Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for b in bundles %}
+                                    <tr>
+                                        <td class="ps-3 font-monospace small">{{ b.filename }}</td>
+                                        <td class="small">{{ b.size_mb }} MB</td>
+                                        <td class="small text-muted">{{ b.modified }}</td>
+                                        <td class="text-end pe-3">
+                                            <a href="{{ url_for('migration.migration_download_bundle', filename=b.filename) }}" class="btn btn-sm btn-outline-primary">
+                                                <i class="fas fa-download"></i>
+                                            </a>
+                                            <form method="POST" action="{{ url_for('migration.migration_delete_bundle') }}" class="d-inline" onsubmit="return confirm('Delete migration bundle {{ b.filename }}?')">
+                                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                                <input type="hidden" name="filename" value="{{ b.filename }}">
+                                                <button type="submit" class="btn btn-sm btn-outline-danger"><i class="fas fa-trash"></i></button>
+                                            </form>
+                                        </td>
+                                    </tr>
+                                    {% else %}
+                                    <tr>
+                                        <td colspan="4" class="text-center py-4 text-muted small">No migration bundles created yet.</td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- TAB 3: IMPORT MIGRATION BUNDLE -->
+    <div class="tab-pane fade" id="importPane" role="tabpanel">
+        <div class="card">
+            <div class="card-header"><i class="fas fa-upload text-success me-2"></i>Import Migration Bundle (.tar.gz)</div>
+            <div class="card-body">
+                <form id="bundleImportForm" enctype="multipart/form-data">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <div class="row g-3">
+                        <div class="col-md-4">
+                            <label class="form-label small fw-bold">Bundle Source</label>
+                            <select name="source_type" id="impSourceType" class="form-select" onchange="toggleBundleSource()">
+                                <option value="upload" selected>Upload .tar.gz Bundle</option>
+                                <option value="local">Select Existing Bundle in /backup/migrations</option>
+                            </select>
+                        </div>
+                        <div class="col-md-8" id="impUploadWrap">
+                            <label class="form-label small fw-bold">Migration Archive File</label>
+                            <input type="file" name="bundle_file" id="impBundleFile" class="form-control" accept=".tar.gz,.tgz">
+                        </div>
+                        <div class="col-md-8 d-none" id="impLocalWrap">
+                            <label class="form-label small fw-bold">Select Local Bundle</label>
+                            <select name="filename" id="impLocalFilename" class="form-select">
+                                <option value="">-- Choose bundle --</option>
+                                {% for b in bundles %}
+                                <option value="{{ b.filename }}">{{ b.filename }} ({{ b.size_mb }} MB)</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+
+                        <div class="col-md-4">
+                            <label class="form-label small fw-bold">Conflict Mode</label>
+                            <select name="conflict_mode" class="form-select">
+                                <option value="skip" selected>Skip Existing Accounts</option>
+                                <option value="overwrite">Overwrite / Merge Existing</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-bold">Target Server IP (for DNS Rewrite)</label>
+                            <input type="text" name="new_ip" class="form-control" value="{{ local_inv.ip }}">
+                        </div>
+                        <div class="col-md-4 d-flex align-items-end">
+                            <div class="form-check form-switch mb-2">
+                                <input class="form-check-input" type="checkbox" name="rewrite_ip" value="1" id="impRewriteIp" checked>
+                                <label class="form-check-label small fw-semibold" for="impRewriteIp">Rewrite old IP in DNS &amp; vhosts</label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="bundlePreviewBox" class="alert alert-light border mt-3 d-none small"></div>
+
+                    <div class="d-flex flex-wrap gap-2 justify-content-end mt-3">
+                        <button type="button" class="btn btn-outline-primary" onclick="inspectBundle()">
+                            <i class="fas fa-search me-1"></i> Preview Bundle
+                        </button>
+                        <button type="button" class="btn btn-success px-4" onclick="startBundleImport()">
+                            <i class="fas fa-play me-1"></i> Start Bundle Import
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Full Migration Log Modal -->
+<div class="modal fade" id="fullLogModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="fas fa-file-alt me-2 text-primary"></i>Server Migration Log</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <pre id="fullLogPre" class="mig-console mb-0" style="max-height: 60vh;">Loading...</pre>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+const CSRF_TOKEN = "{{ csrf_token() }}";
+const LOCAL_PLANS = {{ local_catalog.plans|tojson }};
+const LOCAL_ADMIN_DOMAINS = {{ local_catalog.admin_domains|tojson }};
+let _scannedData = null;
+let _pollTimer = null;
+
+function escHtml(s) {
+    return String(s ?? '').replace(/[&<>"']/g, ch => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[ch]));
+}
+
+function formatBytes(bytes) {
+    const b = Number(bytes || 0);
+    if (b < 1024) return b + ' B';
+    if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
+    if (b < 1024 * 1024 * 1024) return (b / (1024 * 1024)).toFixed(1) + ' MB';
+    return (b / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+}
+
+function toggleSshAuthFields() {
+    const mode = document.getElementById('sshAuthMode').value;
+    document.getElementById('sshPasswordWrap').classList.toggle('d-none', mode !== 'password');
+    document.getElementById('sshPrivateKeyWrap').classList.toggle('d-none', mode !== 'private_key');
+}
+
+function copyPubKey() {
+    const el = document.getElementById('migrationPubKeyInput');
+    el.select();
+    navigator.clipboard.writeText(el.value);
+}
+
+async function regeneratePubKey() {
+    if (!confirm('Regenerate this server\'s migration SSH keypair? Old servers using the previous key will need the new public key.')) return;
+    const res = await fetch("{{ url_for('migration.migration_ssh_key') }}", {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
+        body: JSON.stringify({ regenerate: true })
+    });
+    const data = await res.json();
+    if (data.success) {
+        document.getElementById('migrationPubKeyInput').value = data.public_key;
+    } else {
+        alert(data.message || 'Failed to regenerate key.');
+    }
+}
+
+function getSshPayload() {
+    return {
+        host: document.getElementById('sshHost').value.trim(),
+        port: parseInt(document.getElementById('sshPort').value || '22', 10),
+        ssh_user: document.getElementById('sshUser').value.trim() || 'root',
+        auth_mode: document.getElementById('sshAuthMode').value,
+        password: document.getElementById('sshPassword').value,
+        private_key: document.getElementById('sshPrivateKey').value,
+        reset_host_key: document.getElementById('sshResetHostKey').checked,
+    };
+}
+
+async function scanRemoteServer() {
+    const btn = document.getElementById('scanServerBtn');
+    const alertEl = document.getElementById('scanAlert');
+    alertEl.className = 'alert d-none mt-3 mb-0 py-2 small';
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Scanning Old Server...';
+
+    try {
+        const res = await fetch("{{ url_for('migration.migration_scan') }}", {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
+            body: JSON.stringify(getSshPayload())
+        });
+        const json = await res.json();
+        if (!json.success) {
+            alertEl.className = 'alert alert-danger mt-3 mb-0 py-2 small';
+            alertEl.textContent = json.message || 'Scan failed.';
+            return;
+        }
+        _scannedData = json.data;
+        renderScanResults(json.data);
+        alertEl.className = 'alert alert-success mt-3 mb-0 py-2 small';
+        alertEl.textContent = `Connected to ${json.data.server.hostname} (${json.data.server.ip}). Found ${json.data.accounts.length} account(s) and ${Object.keys(json.data.plans).length} plan(s).`;
+    } catch (err) {
+        alertEl.className = 'alert alert-danger mt-3 mb-0 py-2 small';
+        alertEl.textContent = 'Request failed: ' + err.message;
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fas fa-search me-1"></i> Connect &amp; Scan Old Server';
+    }
+}
+
+function renderScanResults(data) {
+    document.getElementById('scanResultsSection').classList.remove('d-none');
+    const srv = data.server || {};
+    const badges = [
+        `<span class="badge bg-dark">${escHtml(srv.hostname || 'Remote')}</span>`,
+        `<span class="badge bg-secondary">${escHtml(srv.os || 'Linux')}</span>`,
+        `<span class="badge bg-primary">IP: ${escHtml(srv.ip || 'N/A')}</span>`,
+        `<span class="badge bg-info text-dark">PHP: ${escHtml((srv.php_versions || []).join(', ') || 'None')}</span>`,
+        srv.has_mongodb ? `<span class="badge bg-success">MongoDB</span>` : '',
+        srv.has_bind9 ? `<span class="badge bg-success">BIND9</span>` : '',
+        srv.has_rsync ? `<span class="badge bg-success">rsync</span>` : `<span class="badge bg-warning text-dark">tar fallback</span>`
+    ].filter(Boolean).join(' ');
+    document.getElementById('remoteServerBadges').innerHTML = badges;
+
+    const tbody = document.getElementById('remoteAccountsBody');
+    const accounts = data.accounts || [];
+    if (!accounts.length) {
+        tbody.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-muted small">No shared hosting accounts found on the old server.</td></tr>';
+    } else {
+        tbody.innerHTML = accounts.map(acc => {
+            const conf = acc.conflicts || {};
+            const hasConflict = conf.user_exists || (conf.domains || []).length > 0 || (conf.databases || []).length > 0;
+            const statusHtml = hasConflict
+                ? `<span class="badge bg-warning text-dark" title="Username, domain, or DB already exists locally">Exists Locally</span>`
+                : `<span class="badge bg-success-subtle text-success border border-success-subtle">Ready</span>`;
+            const isoBadge = acc.isolated ? `<span class="badge bg-info text-dark ms-1">Isolated</span>` : '';
+            return `
+            <tr class="remote-acc-row" data-search="${escHtml((acc.username + ' ' + acc.main_domain + ' ' + (acc.domains || []).join(' ')).toLowerCase())}" data-conflict="${hasConflict ? '1' : '0'}">
+                <td><input type="checkbox" class="form-check-input remote-acc-cb" value="${escHtml(acc.username)}" checked></td>
+                <td class="fw-bold">${escHtml(acc.username)}${isoBadge}</td>
+                <td><span class="badge bg-secondary">${escHtml(acc.plan)}</span></td>
+                <td>
+                    <div>${escHtml(acc.main_domain || '-')}</div>
+                    <small class="text-muted">${escHtml(acc.main_domain_type || 'domains')}</small>
+                </td>
+                <td class="text-center small">
+                    <span class="badge bg-light text-dark border">${(acc.domains || []).length} Site(s)</span>
+                    <span class="badge bg-light text-dark border">${(acc.mysql_count ?? (acc.databases || []).length)} MySQL</span>
+                    ${(acc.mongodb || []).length ? `<span class="badge bg-light text-dark border">${acc.mongodb.length} Mongo</span>` : ''}
+                    ${acc.ssl_count ? `<span class="badge bg-success-subtle text-success border">${acc.ssl_count} SSL</span>` : ''}
+                    ${(acc.dns_zones || []).length ? `<span class="badge bg-info-subtle text-info border">${acc.dns_zones.length} DNS</span>` : ''}
+                </td>
+                <td class="text-end font-monospace small">${formatBytes(acc.home_bytes)}</td>
+                <td class="text-center">${statusHtml}</td>
+            </tr>`;
+        }).join('');
+    }
+
+    const planWrap = document.getElementById('remotePlansList');
+    const pEntries = Object.keys(data.plans || {});
+    planWrap.innerHTML = pEntries.length ? pEntries.map(p => {
+        const exists = (data.plan_conflicts || {})[p];
+        return `<label class="badge bg-white text-dark border p-2 d-inline-flex align-items-center gap-1" style="cursor:pointer;">
+            <input type="checkbox" class="form-check-input mt-0 remote-plan-cb" value="${escHtml(p)}" checked>
+            <span>${escHtml(p)}</span>
+            ${exists ? '<span class="text-warning small">(exists)</span>' : ''}
+        </label>`;
+    }).join('') : '<span class="small text-muted">None</span>';
+
+    const admWrap = document.getElementById('remoteAdminDomainsWrap');
+    const admList = document.getElementById('remoteAdminDomainsList');
+    const admDoms = data.admin_domains || [];
+    if (admDoms.length) {
+        admWrap.classList.remove('d-none');
+        admList.innerHTML = admDoms.map(d => `
+            <label class="badge bg-white text-dark border p-2 d-inline-flex align-items-center gap-1" style="cursor:pointer;">
+                <input type="checkbox" class="form-check-input mt-0 remote-adm-cb" value="${escHtml(d.domain)}">
+                <span>${escHtml(d.domain)}</span>
+            </label>
+        `).join('');
+    } else {
+        admWrap.classList.add('d-none');
+    }
+
+    document.getElementById('rootDnsCount').textContent = (data.root_dns_zones || []).length;
+    if ((data.local_server || {}).ip && !document.getElementById('optNewIp').value) {
+        document.getElementById('optNewIp').value = data.local_server.ip;
+    }
+}
+
+function selectAllRemoteAccounts(checked) {
+    document.querySelectorAll('.remote-acc-cb').forEach(cb => { cb.checked = checked; });
+    document.getElementById('masterAccCheckbox').checked = checked;
+}
+
+function selectNonConflictingAccounts() {
+    document.querySelectorAll('.remote-acc-row').forEach(row => {
+        const cb = row.querySelector('.remote-acc-cb');
+        if (cb) cb.checked = row.dataset.conflict !== '1';
+    });
+}
+
+function filterRemoteAccounts(q) {
+    const term = (q || '').trim().toLowerCase();
+    document.querySelectorAll('.remote-acc-row').forEach(row => {
+        row.style.display = (!term || row.dataset.search.includes(term)) ? '' : 'none';
+    });
+}
+
+async function startSshMigration() {
+    const users = Array.from(document.querySelectorAll('.remote-acc-cb:checked')).map(el => el.value);
+    const plans = Array.from(document.querySelectorAll('.remote-plan-cb:checked')).map(el => el.value);
+    const admin_domains = Array.from(document.querySelectorAll('.remote-adm-cb:checked')).map(el => el.value);
+
+    const options = {
+        conflict_mode: document.getElementById('optConflictMode').value,
+        rewrite_ip: document.getElementById('optRewriteIp').checked,
+        new_ip: document.getElementById('optNewIp').value.trim(),
+        transfer_files: document.getElementById('optFiles').checked,
+        exclude_node_modules: document.getElementById('optExcludeNode').checked,
+        transfer_mysql: document.getElementById('optMysql').checked,
+        transfer_mongodb: document.getElementById('optMongodb').checked,
+        transfer_ssl: document.getElementById('optSsl').checked,
+        transfer_ftp: document.getElementById('optFtp').checked,
+        transfer_cron: document.getElementById('optCron').checked,
+        transfer_dns: document.getElementById('optDns').checked,
+        transfer_cicd: document.getElementById('optCicd').checked,
+        preserve_passwords: document.getElementById('optPasswords').checked,
+        preserve_isolation: document.getElementById('optIsolation').checked,
+        include_root_dns: document.getElementById('optIncludeRootDns').checked,
+        include_dns_settings: document.getElementById('optIncludeDnsSettings').checked,
+        include_isolation_settings: document.getElementById('optIncludeIsoSettings').checked,
+        include_csf: document.getElementById('optIncludeCsf').checked,
+        include_backup_config: document.getElementById('optIncludeBackupCfg').checked,
+    };
+
+    if (!confirm(`Start migrating ${users.length} account(s) and ${plans.length} plan(s) to this server?`)) return;
+
+    const payload = { ...getSshPayload(), users, plans, admin_domains, options };
+    const res = await fetch("{{ url_for('migration.migration_start') }}", {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
+        body: JSON.stringify(payload)
+    });
+    const json = await res.json();
+    if (!json.success) {
+        alert(json.message || 'Unable to start migration.');
+        return;
+    }
+    beginJobPolling(json.job_id, 'Server-to-Server Migration');
+}
+
+function toggleLocalExportAll() {
+    const cbs = Array.from(document.querySelectorAll('.export-acc-cb'));
+    const anyUnchecked = cbs.some(cb => !cb.checked);
+    cbs.forEach(cb => { cb.checked = anyUnchecked; });
+}
+
+async function startBundleExport() {
+    const users = Array.from(document.querySelectorAll('.export-acc-cb:checked')).map(el => el.value);
+    const options = {
+        transfer_files: document.getElementById('expFiles').checked,
+        transfer_mysql: document.getElementById('expMysql').checked,
+        transfer_ssl: document.getElementById('expSsl').checked,
+        include_root_dns: document.getElementById('expRootDns').checked,
+        include_dns_settings: document.getElementById('expDnsSettings').checked,
+        include_isolation_settings: document.getElementById('expIsoSettings').checked,
+        transfer_mongodb: true,
+        transfer_ftp: true,
+        transfer_cron: true,
+        transfer_dns: true,
+        transfer_cicd: true,
+        preserve_passwords: true,
+    };
+    const res = await fetch("{{ url_for('migration.migration_export_bundle') }}", {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
+        body: JSON.stringify({
+            users,
+            plans: LOCAL_PLANS,
+            admin_domains: LOCAL_ADMIN_DOMAINS,
+            options,
+        })
+    });
+    const json = await res.json();
+    if (!json.success) {
+        alert(json.message || 'Export failed to start.');
+        return;
+    }
+    beginJobPolling(json.job_id, 'Exporting Migration Bundle');
+}
+
+function toggleBundleSource() {
+    const t = document.getElementById('impSourceType').value;
+    document.getElementById('impUploadWrap').classList.toggle('d-none', t !== 'upload');
+    document.getElementById('impLocalWrap').classList.toggle('d-none', t !== 'local');
+}
+
+async function inspectBundle() {
+    const formData = new FormData(document.getElementById('bundleImportForm'));
+    const box = document.getElementById('bundlePreviewBox');
+    box.classList.remove('d-none');
+    box.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Inspecting archive manifest...';
+
+    const res = await fetch("{{ url_for('migration.migration_inspect_bundle') }}", {
+        method: 'POST',
+        headers: { 'X-CSRFToken': CSRF_TOKEN },
+        body: formData
+    });
+    const json = await res.json();
+    if (!json.success) {
+        box.innerHTML = `<span class="text-danger">${escHtml(json.message || 'Inspect failed')}</span>`;
+        return;
+    }
+    const d = json.data;
+    const accRows = (d.accounts || []).map(a =>
+        `<li><strong>${escHtml(a.username)}</strong> (${escHtml(a.main_domain || '-')}) &mdash; ${a.domains_count} domain(s), ${a.mysql_count} MySQL DB(s) ${a.exists_locally ? '<span class="badge bg-warning text-dark">Exists locally</span>' : '<span class="badge bg-success">New</span>'}</li>`
+    ).join('');
+    box.innerHTML = `
+        <div><strong>Source:</strong> ${escHtml(d.source_hostname)} (${escHtml(d.source_ip)}) &middot; <strong>Exported:</strong> ${escHtml(d.exported_at)}</div>
+        <div class="mt-1"><strong>Plans:</strong> ${escHtml((d.plans || []).join(', ') || 'None')}</div>
+        <div class="mt-1"><strong>Accounts (${(d.accounts || []).length}):</strong><ul class="mb-0 mt-1">${accRows || '<li>None</li>'}</ul></div>
+    `;
+}
+
+async function startBundleImport() {
+    if (!confirm('Import this migration bundle onto the server?')) return;
+    const formData = new FormData(document.getElementById('bundleImportForm'));
+    const res = await fetch("{{ url_for('migration.migration_import_bundle') }}", {
+        method: 'POST',
+        headers: { 'X-CSRFToken': CSRF_TOKEN },
+        body: formData
+    });
+    const json = await res.json();
+    if (!json.success) {
+        alert(json.message || 'Failed to start import.');
+        return;
+    }
+    beginJobPolling(json.job_id, 'Importing Migration Bundle');
+}
+
+function beginJobPolling(jobId, title) {
+    if (_pollTimer) clearInterval(_pollTimer);
+    const card = document.getElementById('migProgressCard');
+    card.classList.remove('d-none');
+    card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+    document.getElementById('migJobTitle').textContent = title;
+    document.getElementById('migJobSpinner').classList.remove('d-none');
+    document.getElementById('migJobSummaryAlert').className = 'alert d-none py-2 small mb-3';
+    document.getElementById('migResultsWrap').classList.add('d-none');
+    document.getElementById('migWarningsWrap').classList.add('d-none');
+
+    const poll = async () => {
+        try {
+            const res = await fetch(`/admin/migration/job-status/${encodeURIComponent(jobId)}`);
+            const json = await res.json();
+            if (!json.success || !json.job) return;
+            const job = json.job;
+            const pct = Math.min(100, Math.max(0, job.progress || 0));
+            document.getElementById('migJobPct').textContent = pct + '%';
+            document.getElementById('migJobBar').style.width = pct + '%';
+            document.getElementById('migJobStepBadge').textContent = job.current_step || job.status;
+
+            const con = document.getElementById('migConsole');
+            con.textContent = (job.logs || []).join('\n') || 'Running...';
+            con.scrollTop = con.scrollHeight;
+
+            if (job.status === 'completed' || job.status === 'failed') {
+                clearInterval(_pollTimer);
+                _pollTimer = null;
+                document.getElementById('migJobSpinner').classList.add('d-none');
+                const bar = document.getElementById('migJobBar');
+                bar.classList.remove('progress-bar-animated');
+                bar.classList.toggle('bg-success', job.status === 'completed');
+                bar.classList.toggle('bg-danger', job.status === 'failed');
+
+                const alertEl = document.getElementById('migJobSummaryAlert');
+                alertEl.className = `alert alert-${job.status === 'completed' ? 'success' : 'danger'} py-2 small mb-3`;
+                alertEl.textContent = job.message || '';
+
+                if (job.results && job.results.length) {
+                    document.getElementById('migResultsWrap').classList.remove('d-none');
+                    document.getElementById('migResultsBody').innerHTML = job.results.map(r => {
+                        const cls = r.status === 'success' ? 'success' : (r.status === 'warning' ? 'warning text-dark' : (r.status === 'skipped' ? 'secondary' : 'danger'));
+                        return `<tr>
+                            <td class="fw-bold">${escHtml(r.username)}</td>
+                            <td><span class="badge bg-${cls}">${escHtml(r.status)}</span></td>
+                            <td class="small">${escHtml(r.detail)}</td>
+                        </tr>`;
+                    }).join('');
+                }
+                if (job.warnings && job.warnings.length) {
+                    document.getElementById('migWarningsWrap').classList.remove('d-none');
+                    document.getElementById('migWarningsList').innerHTML = job.warnings.map(w => `<li>${escHtml(w)}</li>`).join('');
+                }
+            }
+        } catch (err) {
+            console.error('Migration poll error:', err);
+        }
+    };
+    poll();
+    _pollTimer = setInterval(poll, 1500);
+}
+
+async function openFullMigrationLog() {
+    const modal = new bootstrap.Modal(document.getElementById('fullLogModal'));
+    modal.show();
+    const pre = document.getElementById('fullLogPre');
+    pre.textContent = 'Loading...';
+    const res = await fetch("{{ url_for('migration.migration_log') }}");
+    const json = await res.json();
+    pre.textContent = json.log || '(No migration log entries yet)';
+}
+</script>
+{% endblock %}
+
