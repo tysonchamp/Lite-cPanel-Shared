@@ -238,7 +238,15 @@ All stacks include **MariaDB**, **phpMyAdmin**, and optional **MongoDB**.
 - Internet connection
 - Git
 
-### Step 1 — Clone the repository
+### Quick Install (One-Line with `curl`)
+
+Run as `root` (or via `sudo`) to automatically install `git`, clone the repository into `/opt/Lite-cPanel-Shared`, and launch `install.sh`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/litecpanel/Lite-cPanel-Shared/main/setup.sh | sudo bash
+```
+
+### Step 1 — Clone the repository (Manual)
 
 ```bash
 git clone https://github.com/litecpanel/Lite-cPanel-Shared.git
@@ -298,6 +306,7 @@ python3 app/cpanel.py
 
 ```
 Lite-cPanel-Shared/
+├── setup.sh                    # One-line curl bootstrapper (installs git, clones to /opt, runs install.sh)
 ├── install.sh                  # Main orchestrator installer (Hybrid stack + panel)
 ├── RELEASE-NOTE.md             # Chronological release notes and changelog
 ├── PROJECT_GUIDELINES.md       # Security & coding standards
