@@ -3,7 +3,7 @@
 ## 16.12.2026 (Remote Curl Bootstrapper, Git CI/CD Pipeline, Backup & Restore Upgrade, MySQL User Management & Large DB Import)
 
 - **Remote `curl` Bootstrap Installer (`setup.sh`, `README.md`)**:
-  - Added `setup.sh` for one-command installation (`curl -fsSL https://raw.githubusercontent.com/tysonchamp/Lite-cPanel-Shared/main/setup.sh | sudo bash`): validates root/APT support, auto-installs `git` and `ca-certificates` if missing, clones or fast-forward updates the repository under `/opt/Lite-cPanel-Shared`, sets executable permissions, and executes `install.sh` non-interactively.
+  - Added `setup.sh` for one-command installation (`curl -fsSL https://raw.githubusercontent.com/tysonchamp/Lite-cPanel-Shared/main/setup.sh | bash`): validates root/APT support, auto-installs `git` and `ca-certificates` if missing, clones or fast-forward updates the repository under `/opt/Lite-cPanel-Shared`, sets executable permissions, and executes `install.sh` non-interactively.
 
 ## 16.12.2026 (Git CI/CD Pipeline, Backup & Restore Upgrade, MySQL User Management & Large DB Import)
 
