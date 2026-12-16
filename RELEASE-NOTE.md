@@ -1,6 +1,12 @@
 # Updates:
 
-## 16.12.2026 (Remote Curl Bootstrapper, Git CI/CD Pipeline, Backup & Restore Upgrade, MySQL User Management & Large DB Import)
+## 16.12.2026 (Remote Curl Bootstrapper, Lite-cPanel Data Migration Tool, Git CI/CD Pipeline, Backup & Restore Upgrade, MySQL User Management & Large DB Import)
+
+- **Lite cPanel to Lite cPanel Data Migration Tool (`migration_mgr.py`, `routes_migration.py`, `admin_migration.html`, `base.html`, `dashboard.html`, `cpanel.py`, `install_cpanel.sh`)**:
+  - Added an admin-only **Server Migration** module (`/admin/migration`) supporting both **Direct SSH Server-to-Server Transfer** (CWP-to-CWP style pull using Root Password, auto-generated Ed25519 Server Migration Key, or custom Private Key) and **Portable Migration Bundles** (`.tar.gz` export/preview/import in `/backup/migrations/`).
+  - Scans source Lite cPanel servers (`hosting.db`, home sizes, PHP versions, SSL certs, DNS zones, DBs) with local conflict detection (`Skip Existing` vs `Overwrite / Merge`).
+  - Migrates hosting plans, Linux users + shadow password hashes, `/home/<user>` files (`rsync` with `tar`-over-SSH fallback and `lchown` safety), Nginx/Apache vhosts (with PHP socket compatibility fallback and Next.js/Docker port remapping), Let's Encrypt SSL certificates, MySQL/MariaDB dumps + `SHOW CREATE USER`/`SHOW GRANTS`, MongoDB archives, Pure-FTPd accounts, cron jobs, BIND9 DNS zones + global nameserver settings (with automatic Old IP -> New IP `A` record rewriting), Git CI/CD repos & SSH deploy keys, CSF lists, backup config, and `systemd`/`cgroups v2` user isolation.
+  - Added `rsync` and `openssh-client` to `scripts/install_cpanel.sh`.
 
 - **Remote `curl` Bootstrap Installer (`setup.sh`, `README.md`)**:
   - Added `setup.sh` for one-command installation (`curl -fsSL https://raw.githubusercontent.com/tysonchamp/Lite-cPanel-Shared/main/setup.sh | bash`): validates root/APT support, auto-installs `git` and `ca-certificates` if missing, clones or fast-forward updates the repository under `/opt/Lite-cPanel-Shared`, sets executable permissions, and executes `install.sh` non-interactively.

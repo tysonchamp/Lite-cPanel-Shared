@@ -17,7 +17,7 @@ apt-get install -y libwww-perl liblwp-protocol-https-perl libgd-graph-perl libcr
 apt-get install -y zip unzip curl gnupg ca-certificates lsb-release
 apt-get install -y python3-venv python3-pip libmysqlclient-dev pkg-config \
     pure-ftpd libwww-perl sendmail iptables wget tar goaccess \
-    bind9 bind9utils dnsutils acl apparmor-utils
+    bind9 bind9utils dnsutils acl apparmor-utils rsync openssh-client
 
 # Add Docker's official GPG key:
 apt update
