@@ -240,10 +240,10 @@ All stacks include **MariaDB**, **phpMyAdmin**, and optional **MongoDB**.
 
 ### Quick Install (One-Line with `curl`)
 
-Run as `root` (or via `sudo`) to automatically install `git`, clone the repository into `/opt/Lite-cPanel-Shared`, and launch `install.sh`:
+Run as `root` to automatically install `git`, clone the repository into `/opt/Lite-cPanel-Shared`, and launch `install.sh`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/litecpanel/Lite-cPanel-Shared/main/setup.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/litecpanel/Lite-cPanel-Shared/main/setup.sh | bash
 ```
 
 ### Step 1 — Clone the repository (Manual)

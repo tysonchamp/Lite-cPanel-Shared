@@ -1,5 +1,5 @@
 #!/bin/bash
-# Bootstrap installer for Lite cPanel (safe for `curl -fsSL ... | sudo bash`).
+# Bootstrap installer for Lite cPanel (safe for `curl -fsSL ... | bash`).
 # Auto-installs git, clones Lite-cPanel-Shared into /opt, and runs install.sh.
 
 set -euo pipefail
@@ -28,7 +28,7 @@ log_error() {
 
 check_root() {
     if [ "${EUID:-$(id -u)}" -ne 0 ]; then
-        log_error "This installer must be run as root. Run: curl -fsSL https://raw.githubusercontent.com/tysonchamp/Lite-cPanel-Shared/main/setup.sh | sudo bash"
+        log_error "This installer must be run as root. Run as root: curl -fsSL https://raw.githubusercontent.com/tysonchamp/Lite-cPanel-Shared/main/setup.sh | bash"
         exit 1
     fi
 }
