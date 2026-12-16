@@ -9,7 +9,7 @@ GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 NC='\033[0m'
 
-REPO_URL="${REPO_URL:-https://github.com/tysonchamp/Lite-cPanel-Shared.git}"
+REPO_URL="${REPO_URL:-https://github.com/litecpanel/Lite-cPanel-Shared.git}"
 REPO_BRANCH="${REPO_BRANCH:-main}"
 INSTALL_PARENT_DIR="/opt"
 INSTALL_DIR="${INSTALL_DIR:-${INSTALL_PARENT_DIR}/Lite-cPanel-Shared}"
@@ -28,7 +28,7 @@ log_error() {
 
 check_root() {
     if [ "${EUID:-$(id -u)}" -ne 0 ]; then
-        log_error "This installer must be run as root. Run as root: curl -fsSL https://raw.githubusercontent.com/tysonchamp/Lite-cPanel-Shared/main/setup.sh | bash"
+        log_error "This installer must be run as root. Run as root: curl -fsSL https://raw.githubusercontent.com/litecpanel/Lite-cPanel-Shared/main/setup.sh | bash"
         exit 1
     fi
 }
