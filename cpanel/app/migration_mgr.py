@@ -21,6 +21,7 @@ import tarfile
 import tempfile
 import threading
 import time
+import traceback
 import uuid
 from datetime import datetime
 
@@ -1809,11 +1810,13 @@ def _restore_dns_zone_obj(zobj, old_ip=None, new_ip=None, overwrite=False, warni
         conn.close()
 
     if dns_mgr.is_bind9_installed():
-        zone_data, records = dns_mgr.get_zone_with_records(domain)
+        zone_data, records, z_err = dns_mgr.get_zone_with_records(domain)
         if zone_data:
             ok, msg = dns_mgr._write_zone_and_sync_bind(zone_data, records, reload_service=False)
             if not ok and warnings is not None:
                 warnings.append(f"DNS zone sync warning for '{domain}': {msg}")
+        elif z_err and warnings is not None:
+            warnings.append(f"DNS zone lookup warning for '{domain}': {z_err}")
     return True
 
 
@@ -2198,6 +2201,7 @@ def _apply_staging_to_local(
         except Exception as exc:
             err_msg = f"Failed to migrate '{uname}': {exc}"
             log(err_msg)
+            logging.error("%s\n%s", err_msg, traceback.format_exc())
             warnings.append(err_msg)
             results.append({"username": uname, "status": "failed", "detail": str(exc)})
 
