@@ -512,6 +512,195 @@
     </div>
 </div>
 
+{% if admin_overview %}
+<!-- Platform Health Row: cPanel Update, Backups, AutoSSL -->
+<div class="row g-4 mt-1">
+    <div class="col-md-4">
+        <div class="card h-100">
+            <div class="card-body d-flex flex-column justify-content-between">
+                <div class="d-flex justify-content-between align-items-start gap-2">
+                    <div>
+                        <small class="text-uppercase text-muted fw-bold d-block" style="font-size: 0.7rem;">cPanel Update</small>
+                        <div class="mt-2" id="cpanelUpdateBadgeWrap">
+                            {% if admin_overview.cpanel_update.update_available %}
+                                <span class="badge bg-warning text-dark"><i class="fas fa-arrow-circle-up me-1"></i>Update Available</span>
+                            {% else %}
+                                <span class="badge bg-success"><i class="fas fa-check-circle me-1"></i>Up to Date</span>
+                            {% endif %}
+                        </div>
+                        <div class="small text-muted mt-2 font-monospace" id="cpanelUpdateCommits" style="font-size: 0.75rem;">
+                            Local: {{ admin_overview.cpanel_update.local }} &middot; Remote: {{ admin_overview.cpanel_update.remote }}
+                        </div>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="refreshDashboardMetric('update', this)" title="Check for Updates">
+                        <i class="fas fa-sync-alt fa-xs"></i>
+                    </button>
+                </div>
+                <div class="mt-3 pt-2 border-top d-flex justify-content-between align-items-center">
+                    <small class="text-muted">Branch: <code>{{ admin_overview.cpanel_update.default_branch }}</code></small>
+                    <a href="{{ url_for('system.settings') }}" class="btn btn-sm btn-link text-decoration-none p-0 small fw-semibold">Updater &rarr;</a>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-4">
+        <div class="card h-100">
+            <div class="card-body d-flex flex-column justify-content-between">
+                <div class="d-flex justify-content-between align-items-start gap-2">
+                    <div>
+                        <small class="text-uppercase text-muted fw-bold d-block" style="font-size: 0.7rem;">Automated Backups</small>
+                        <div class="mt-2">
+                            {% if admin_overview.backup.enabled %}
+                                <span class="badge bg-success"><i class="fas fa-check-circle me-1"></i>Enabled</span>
+                            {% else %}
+                                <span class="badge bg-warning text-dark"><i class="fas fa-pause-circle me-1"></i>Disabled</span>
+                            {% endif %}
+                            {% for tgt in admin_overview.backup.targets %}
+                                <span class="badge bg-light text-dark border ms-1">{{ tgt }}</span>
+                            {% endfor %}
+                        </div>
+                        <div class="small text-muted mt-2" style="font-size: 0.78rem;">
+                            <strong>Last Backup:</strong> <span class="font-monospace">{{ admin_overview.backup.last_backup }}</span>
+                        </div>
+                    </div>
+                    <span class="rounded-circle bg-info bg-opacity-10 p-2 text-info"><i class="fas fa-cloud-upload-alt"></i></span>
+                </div>
+                <div class="mt-3 pt-2 border-top d-flex justify-content-between align-items-center">
+                    <small class="text-muted">Schedule: <code>{{ admin_overview.backup.schedule }}</code></small>
+                    <a href="{{ url_for('system.backups') }}" class="btn btn-sm btn-link text-decoration-none p-0 small fw-semibold">Backups &rarr;</a>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-4">
+        <div class="card h-100">
+            <div class="card-body d-flex flex-column justify-content-between">
+                <div class="d-flex justify-content-between align-items-start gap-2">
+                    <div>
+                        <small class="text-uppercase text-muted fw-bold d-block" style="font-size: 0.7rem;">AutoSSL (Let's Encrypt)</small>
+                        <div class="mt-2">
+                            {% if admin_overview.autossl.enabled %}
+                                <span class="badge bg-success"><i class="fas fa-lock me-1"></i>Enabled</span>
+                            {% else %}
+                                <span class="badge bg-danger"><i class="fas fa-unlock me-1"></i>Disabled</span>
+                            {% endif %}
+                        </div>
+                        <div class="small text-muted mt-2" style="font-size: 0.78rem;">
+                            <strong>Renewal:</strong> {{ admin_overview.autossl.method }}
+                        </div>
+                    </div>
+                    <span class="rounded-circle bg-success bg-opacity-10 p-2 text-success"><i class="fas fa-certificate"></i></span>
+                </div>
+                <div class="mt-3 pt-2 border-top d-flex justify-content-between align-items-center">
+                    <small class="text-muted text-truncate" style="max-width: 170px;" title="{{ admin_overview.autossl.detail }}">{{ admin_overview.autossl.detail }}</small>
+                    <a href="{{ url_for('system.cron') }}" class="btn btn-sm btn-link text-decoration-none p-0 small fw-semibold">Configure &rarr;</a>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Network Bandwidth & MySQL / MariaDB Live Telemetry -->
+<div class="row g-4 mt-1">
+    <div class="col-lg-6">
+        <div class="card h-100">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h6 class="mb-0 fw-bold"><i class="fas fa-wifi me-2 text-primary"></i>Network</h6>
+                <span id="netIfaceName" class="badge bg-light text-primary border font-monospace">{{ admin_overview.network.interface }}</span>
+            </div>
+            <div class="card-body">
+                <div class="row g-3">
+                    <div class="col-sm-6">
+                        <div class="d-flex align-items-center gap-3 p-3 rounded-3 border bg-light bg-opacity-50">
+                            <span class="rounded-3 bg-success bg-opacity-10 text-success d-inline-flex align-items-center justify-content-center" style="width:38px;height:38px;">
+                                <i class="fas fa-arrow-down"></i>
+                            </span>
+                            <div>
+                                <div id="netRxHuman" class="fw-bold fs-6">{{ admin_overview.network.rx_human }}</div>
+                                <small class="text-muted">Download (RX)</small>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-sm-6">
+                        <div class="d-flex align-items-center gap-3 p-3 rounded-3 border bg-light bg-opacity-50">
+                            <span class="rounded-3 bg-primary bg-opacity-10 text-primary d-inline-flex align-items-center justify-content-center" style="width:38px;height:38px;">
+                                <i class="fas fa-arrow-up"></i>
+                            </span>
+                            <div>
+                                <div id="netTxHuman" class="fw-bold fs-6">{{ admin_overview.network.tx_human }}</div>
+                                <small class="text-muted">Upload (TX)</small>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="mt-2 small text-muted">total since last boot</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-6">
+        <div class="card h-100">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h6 class="mb-0 fw-bold"><i class="fas fa-database me-2 text-primary"></i>MySQL / MariaDB</h6>
+                <a href="{{ url_for('databases.databases') }}" class="btn btn-sm btn-link text-decoration-none p-0 small fw-semibold">
+                    Manage <i class="fas fa-external-link-alt fa-xs ms-1"></i>
+                </a>
+            </div>
+            <div class="card-body">
+                <div class="row g-3">
+                    <div class="col-sm-6">
+                        <div class="d-flex align-items-center gap-3 p-3 rounded-3 border bg-light bg-opacity-50">
+                            <span class="rounded-3 bg-primary bg-opacity-10 text-primary d-inline-flex align-items-center justify-content-center" style="width:38px;height:38px;">
+                                <i class="fas fa-project-diagram"></i>
+                            </span>
+                            <div>
+                                <div id="mysqlConnStat" class="fw-bold fs-6">{{ admin_overview.mysql.connections if admin_overview.mysql.online else 'Offline' }}</div>
+                                <small class="text-muted">Connections</small>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-sm-6">
+                        <div class="d-flex align-items-center gap-3 p-3 rounded-3 border bg-light bg-opacity-50">
+                            <span class="rounded-3 bg-success bg-opacity-10 text-success d-inline-flex align-items-center justify-content-center" style="width:38px;height:38px;">
+                                <i class="fas fa-clock"></i>
+                            </span>
+                            <div>
+                                <div id="mysqlSlowStat" class="fw-bold fs-6">{{ admin_overview.mysql.slow_queries if admin_overview.mysql.online else '--' }}</div>
+                                <small class="text-muted">Slow queries</small>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-sm-6">
+                        <div class="d-flex align-items-center gap-3 p-3 rounded-3 border bg-light bg-opacity-50">
+                            <span class="rounded-3 bg-info bg-opacity-10 text-info d-inline-flex align-items-center justify-content-center" style="width:38px;height:38px;">
+                                <i class="fas fa-bolt"></i>
+                            </span>
+                            <div>
+                                <div id="mysqlQpsStat" class="fw-bold fs-6">{{ admin_overview.mysql.queries_per_sec if admin_overview.mysql.online else '--' }}</div>
+                                <small class="text-muted">Queries / s</small>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-sm-6">
+                        <div class="d-flex align-items-center gap-3 p-3 rounded-3 border bg-light bg-opacity-50">
+                            <span class="rounded-3 bg-success bg-opacity-10 text-success d-inline-flex align-items-center justify-content-center" style="width:38px;height:38px;">
+                                <i class="fas fa-history"></i>
+                            </span>
+                            <div>
+                                <div id="mysqlUptimeStat" class="fw-bold fs-6">{{ admin_overview.mysql.uptime_human if admin_overview.mysql.online else '--' }}</div>
+                                <small class="text-muted">Uptime</small>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
 <div class="row g-4 mt-1">
     <div class="col-md-8">
         <div class="card h-100">
@@ -611,6 +800,105 @@
 </div>
 
 <!-- Detailed Server Information Section -->
+{% if admin_overview %}
+<!-- Disk Details & Per-User Disk Usage -->
+<div class="row g-4 mt-1">
+    <div class="col-xl-6">
+        <div class="card h-100">
+            <div class="card-header">
+                <h6 class="mb-0 fw-bold"><i class="fas fa-hdd me-2 text-primary"></i>Disk Details</h6>
+            </div>
+            <div class="card-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-hover table-sm align-middle mb-0" style="font-size: 12px;">
+                        <thead>
+                            <tr>
+                                <th class="ps-3">Filesystem</th>
+                                <th>Mounted</th>
+                                <th style="min-width: 130px;">Usage</th>
+                                <th class="text-end">Used</th>
+                                <th class="text-end">Free</th>
+                                <th class="text-end pe-3">Size</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for d in admin_overview.disk_partitions %}
+                            {% set bar_cls = 'bg-danger' if d.percent >= 85 else ('bg-warning' if d.percent >= 70 else 'bg-success') %}
+                            <tr>
+                                <td class="ps-3 font-monospace">{{ d.filesystem }}</td>
+                                <td class="font-monospace">{{ d.mount }}</td>
+                                <td>
+                                    <div class="progress" style="height: 15px; border-radius: 999px; background: #e5e7eb;">
+                                        <div class="progress-bar {{ bar_cls }} fw-semibold" style="width: {{ [d.percent, 8]|max }}%; font-size: 10px;">
+                                            {{ d.percent }}%
+                                        </div>
+                                    </div>
+                                </td>
+                                <td class="text-end font-monospace">{{ d.used_human }}</td>
+                                <td class="text-end font-monospace">{{ d.free_human }}</td>
+                                <td class="text-end pe-3 font-monospace">{{ d.size_human }}</td>
+                            </tr>
+                            {% else %}
+                            <tr><td colspan="6" class="text-center py-4 text-muted">No filesystems reported.</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-xl-6">
+        <div class="card h-100">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h6 class="mb-0 fw-bold"><i class="fas fa-users me-2 text-primary"></i>Disk Usage by User</h6>
+                <div class="d-flex align-items-center gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="refreshDashboardMetric('user_disk', this)" style="font-size: 11px;">
+                        <i class="fas fa-sync-alt"></i>
+                    </button>
+                    <a href="{{ url_for('admin.admin_users') }}" class="btn btn-sm btn-link text-decoration-none p-0 small">Manage</a>
+                </div>
+            </div>
+            <div class="card-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-hover table-sm align-middle mb-0" style="font-size: 12px;">
+                        <thead>
+                            <tr>
+                                <th class="ps-3">Account</th>
+                                <th>Plan</th>
+                                <th>Main Domain</th>
+                                <th style="min-width: 110px;">Disk Share</th>
+                                <th class="text-end pe-3">Used</th>
+                            </tr>
+                        </thead>
+                        <tbody id="userDiskTableBody">
+                            {% for u in admin_overview.user_disks %}
+                            <tr>
+                                <td class="ps-3 fw-bold">
+                                    {{ u.username }}
+                                    {% if u.isolated %}<span class="badge bg-info text-dark ms-1" style="font-size: 9px;">Iso</span>{% endif %}
+                                </td>
+                                <td><span class="badge bg-secondary" style="font-size: 10px;">{{ u.plan }}</span></td>
+                                <td class="text-muted">{{ u.main_domain or '-' }}</td>
+                                <td>
+                                    <div class="progress" style="height: 12px; border-radius: 999px; background: #eef2f7;">
+                                        <div class="progress-bar bg-primary" style="width: {{ [u.percent_of_disk, 4]|max if u.used_bytes > 0 else 0 }}%; font-size: 9px;"></div>
+                                    </div>
+                                </td>
+                                <td class="text-end pe-3 font-monospace fw-semibold">{{ u.used_human }}</td>
+                            </tr>
+                            {% else %}
+                            <tr><td colspan="5" class="text-center py-4 text-muted">No shared hosting accounts created yet.</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
 <div class="row g-4 mt-1">
     <div class="col-12">
         <div class="card">
@@ -758,7 +1046,81 @@
                 </tr>`;
             }
             document.getElementById('processTableBody').innerHTML = html;
+
+            if (data.network) {
+                const netIface = document.getElementById('netIfaceName');
+                if (netIface) netIface.innerText = data.network.interface;
+                const netRx = document.getElementById('netRxHuman');
+                if (netRx) netRx.innerText = data.network.rx_human;
+                const netTx = document.getElementById('netTxHuman');
+                if (netTx) netTx.innerText = data.network.tx_human;
+            }
+            if (data.mysql) {
+                const mc = document.getElementById('mysqlConnStat');
+                const ms = document.getElementById('mysqlSlowStat');
+                const mq = document.getElementById('mysqlQpsStat');
+                const mu = document.getElementById('mysqlUptimeStat');
+                if (mc) mc.innerText = data.mysql.online ? data.mysql.connections : 'Offline';
+                if (ms) ms.innerText = data.mysql.online ? data.mysql.slow_queries : '--';
+                if (mq) mq.innerText = data.mysql.online ? data.mysql.queries_per_sec : '--';
+                if (mu) mu.innerText = data.mysql.online ? data.mysql.uptime_human : '--';
+            }
         } catch (e) { }
+    }
+
+    function escDash(s) {
+        return String(s ?? '').replace(/[&<>"']/g, ch => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[ch]));
+    }
+
+    async function refreshDashboardMetric(target, btn) {
+        const prev = btn ? btn.innerHTML : '';
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin fa-xs"></i>';
+        }
+        try {
+            const formData = new FormData();
+            formData.append('target', target);
+            formData.append('csrf_token', '{{ csrf_token() }}');
+            const res = await fetch("{{ url_for('dashboard.api_dashboard_refresh_metrics') }}", {
+                method: 'POST',
+                body: formData
+            });
+            const payload = await res.json();
+            if (!payload.success || !payload.data) return;
+            if (payload.data.cpanel_update) {
+                const u = payload.data.cpanel_update;
+                document.getElementById('cpanelUpdateBadgeWrap').innerHTML = u.update_available
+                    ? '<span class="badge bg-warning text-dark"><i class="fas fa-arrow-circle-up me-1"></i>Update Available</span>'
+                    : '<span class="badge bg-success"><i class="fas fa-check-circle me-1"></i>Up to Date</span>';
+                document.getElementById('cpanelUpdateCommits').textContent = `Local: ${u.local} · Remote: ${u.remote}`;
+            }
+            if (payload.data.user_disks) {
+                const tbody = document.getElementById('userDiskTableBody');
+                if (tbody) {
+                    const rows = payload.data.user_disks;
+                    tbody.innerHTML = rows.length ? rows.map(u => {
+                        const pct = u.used_bytes > 0 ? Math.max(u.percent_of_disk, 4) : 0;
+                        const iso = u.isolated ? '<span class="badge bg-info text-dark ms-1" style="font-size: 9px;">Iso</span>' : '';
+                        return `<tr>
+                            <td class="ps-3 fw-bold">${escDash(u.username)}${iso}</td>
+                            <td><span class="badge bg-secondary" style="font-size: 10px;">${escDash(u.plan)}</span></td>
+                            <td class="text-muted">${escDash(u.main_domain || '-')}</td>
+                            <td><div class="progress" style="height: 12px; border-radius: 999px; background: #eef2f7;"><div class="progress-bar bg-primary" style="width: ${pct}%;"></div></div></td>
+                            <td class="text-end pe-3 font-monospace fw-semibold">${escDash(u.used_human)}</td>
+                        </tr>`;
+                    }).join('') : '<tr><td colspan="5" class="text-center py-4 text-muted">No shared hosting accounts created yet.</td></tr>';
+                }
+            }
+        } catch (e) { }
+        finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = prev;
+            }
+        }
     }
 
     async function fetchServices() {

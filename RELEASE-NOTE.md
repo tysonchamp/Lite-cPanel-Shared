@@ -1,6 +1,11 @@
 # Updates:
 
-## 17.12.2026 (PHP-FPM & MySQL Slow Log Managers)
+## 17.12.2026 (Admin Dashboard Telemetry, PHP-FPM & MySQL Slow Log Managers)
+
+- **Enhanced Admin System Dashboard (`routes_dashboard.py`, `dashboard.html`)**:
+  - Added CWP-style operational overview cards on the Root Panel Dashboard: **cPanel Update Status** (local/remote Git commit + on-demand Check button), **Automated Backups** (enabled/disabled, schedule, targets, and last backup timestamp), and **AutoSSL (Let's Encrypt)** renewal status (`Crontab` / `Systemd Timer`).
+  - Added live-updating (3s polling via `/api/sysinfo`) **Network Bandwidth** card (primary NIC RX Download / TX Upload since boot) and **MySQL / MariaDB** telemetry card (`Connections`, `Slow queries`, `Queries / s`, `Uptime`).
+  - Added **Disk Details** filesystem mount usage table (`df` usage bars, Used/Free/Size) and **Disk Usage by User** table (`/home/<user>` usage with background cache + on-demand refresh endpoint `/api/dashboard/refresh-metrics`).
 
 - **Per-User & Per-Database MySQL Slow Query Log Splitter (`database_mgr.py`, `run_mysql_slowlog_sync.py`, `routes_databases.py`, `databases.html`)**:
   - Added Admin global MariaDB slow query log configuration (`slow_query_log`, `long_query_time`, `log_queries_not_using_indexes`, strictly `log_output = FILE`) persisted via `/etc/mysql/mariadb.conf.d/99-lite-cpanel-slowlog.cnf` alongside a 1-minute `/etc/cron.d/lite-cpanel-mysql-slowlog` splitter runner.
