@@ -1,6 +1,11 @@
 # Updates:
 
-## 18.12.2026 (MySQL Live Queries & Slow Query Log Pages)
+## 18.12.2026 (4-Tab Backup Management, Scope Toggles, FTP/SFTP & MySQL Live/Slow Pages)
+
+- **Reworked 4-Tab Backup Management & Scope Controls (`backup_mgr.py`, `run_backup.py`, `routes_system.py`, `backups.html`)**:
+  - Reorganized `/backups` into four dedicated top-level tabs: **Backup Settings** (general scope, schedule, local, FTP/FTPS/SFTP, and S3 configuration), **Local Backups**, **Remote FTP / SFTP**, and **S3 / Spaces**.
+  - Added **Backup Scope** toggles (`backup_mysql` and `backup_files`) so admins can back up **MySQL Databases only**, **Website & Account Files only**, or **both**, with validation ensuring at least one scope remains enabled.
+  - Added **FTP / FTPS / SFTP** protocol selection (`ftp_protocol`), automatic default port switching (`21`/`22`), OpenSSH batch SFTP upload/listing/download (`sftp_run_batch` via `SSH_ASKPASS`), a new `/backups/ftp-list` endpoint, and full restore support from remote FTP/FTPS/SFTP archives.
 
 - **Dedicated MySQL Live Queries & Slow Query Log Pages (`database_mgr.py`, `routes_databases.py`, `databases_live.html`, `databases_slowlogs.html`, `databases.html`, `base.html`, `dashboard.html`)**:
   - Moved **MySQL Slow Query Logs** to a dedicated page (`/databases/slow-logs`, `databases_slowlogs.html`) with search filtering, per-DB `.log` download (`/databases/slow-logs/download/<db_name>`), Admin global `FILE` capture config, and per-DB enable/disable/view/clear controls.

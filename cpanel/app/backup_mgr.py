@@ -1,12 +1,15 @@
 """Backup configuration, scheduling, and local backup management."""
 
-import os
-import re
+import ftplib
 import json
+import os
 import pwd
+import re
+import shlex
 import shutil
 import subprocess
 import tarfile
+import tempfile
 import threading
 import uuid
 from datetime import datetime
@@ -91,8 +94,11 @@ def get_backup_schedule_presets():
 
 def get_backup_settings():
     default_settings = {
+        "backup_mysql": True,
+        "backup_files": True,
         "local_enabled": True,
         "ftp_enabled": False,
+        "ftp_protocol": "ftp",
         "ftp_host": "",
         "ftp_port": "21",
         "ftp_user": "",
@@ -124,6 +130,14 @@ def get_backup_settings():
 
 def save_backup_settings(settings):
     try:
+        if not settings.get('backup_mysql', True) and not settings.get('backup_files', True):
+            return False, "Please enable at least one backup scope: MySQL Databases or Website Files."
+
+        proto = (settings.get('ftp_protocol') or 'ftp').strip().lower()
+        if proto not in ('ftp', 'ftps', 'sftp'):
+            return False, "Invalid remote transfer protocol. Choose FTP, FTPS, or SFTP."
+        settings['ftp_protocol'] = proto
+
         raw_schedule = (settings.get('schedule') or '').strip()
         schedule = '' if raw_schedule == 'disabled' else raw_schedule
         if schedule not in ALLOWED_BACKUP_CRONS:
@@ -656,6 +670,260 @@ def list_s3_backups():
         return False, f"Failed to list S3 backups: {e}", []
 
 
+def _validate_ftp_settings(settings):
+    host = (settings.get('ftp_host') or '').strip()
+    user = (settings.get('ftp_user') or '').strip()
+    proto = (settings.get('ftp_protocol') or 'ftp').strip().lower()
+    if proto not in ('ftp', 'ftps', 'sftp'):
+        proto = 'ftp'
+    default_port = 22 if proto == 'sftp' else 21
+    try:
+        port = int(settings.get('ftp_port') or default_port)
+    except (TypeError, ValueError):
+        return False, None, "Remote FTP/SFTP port must be a valid integer."
+    if not host or host.startswith('-') or not re.fullmatch(r'[A-Za-z0-9._:\[\]-]{1,253}', host):
+        return False, None, "Remote FTP/SFTP host is not configured or invalid."
+    if not user or user.startswith('-') or any(ch.isspace() for ch in user):
+        return False, None, "Remote FTP/SFTP username is not configured or invalid."
+    if port < 1 or port > 65535:
+        return False, None, "Remote FTP/SFTP port must be between 1 and 65535."
+    remote_path = (settings.get('ftp_path') or '/').strip() or '/'
+    return True, {
+        'protocol': proto,
+        'host': host,
+        'port': port,
+        'user': user,
+        'password': settings.get('ftp_pass') or '',
+        'remote_path': remote_path,
+    }, ""
+
+
+def open_ftp_client(settings):
+    """Connect and authenticate to FTP or FTPS server."""
+    ok, cfg, err = _validate_ftp_settings(settings)
+    if not ok:
+        raise ValueError(err)
+    client = ftplib.FTP_TLS() if cfg['protocol'] == 'ftps' else ftplib.FTP()
+    client.connect(cfg['host'], cfg['port'], timeout=20)
+    client.login(cfg['user'], cfg['password'])
+    if cfg['protocol'] == 'ftps':
+        client.prot_p()
+    return client, cfg
+
+
+def sftp_run_batch(settings, batch_lines, timeout=600):
+    """Execute an OpenSSH `sftp` batch using SSH_ASKPASS without shell=True."""
+    ok, cfg, err = _validate_ftp_settings(settings)
+    if not ok:
+        return False, "", err
+    if not shutil.which('sftp'):
+        return False, "", "OpenSSH `sftp` client is not installed on this server."
+
+    os.makedirs(DATA_DIR, mode=0o700, exist_ok=True)
+    known_hosts = os.path.join(DATA_DIR, 'backup_known_hosts')
+    tmp_dir = tempfile.mkdtemp(prefix='lite_sftp_')
+    os.chmod(tmp_dir, 0o700)
+    try:
+        askpass = os.path.join(tmp_dir, 'askpass.sh')
+        with open(askpass, 'w', encoding='utf-8') as f:
+            f.write("#!/bin/sh\nprintf '%s\\n' \"$LITE_SFTP_PASS\"\n")
+        os.chmod(askpass, 0o700)
+
+        batch_path = os.path.join(tmp_dir, 'batch.txt')
+        with open(batch_path, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(batch_lines) + '\n')
+
+        env = os.environ.copy()
+        env['DISPLAY'] = 'lite-cpanel:0'
+        env['SSH_ASKPASS'] = askpass
+        env['SSH_ASKPASS_REQUIRE'] = 'force'
+        env['LITE_SFTP_PASS'] = cfg['password']
+
+        cmd = [
+            'sftp',
+            '-b', batch_path,
+            '-P', str(cfg['port']),
+            '-o', 'ConnectTimeout=15',
+            '-o', f'UserKnownHostsFile={known_hosts}',
+            '-o', 'StrictHostKeyChecking=accept-new',
+            f"{cfg['user']}@{cfg['host']}",
+        ]
+        res = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=env,
+            start_new_session=True,
+        )
+        if res.returncode != 0:
+            err_txt = (res.stderr or res.stdout or f"sftp exited {res.returncode}").strip()
+            return False, res.stdout, err_txt
+        return True, res.stdout, ""
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def _walk_ftp_dir(client, base_dir, rel_dir="", depth=0, max_depth=3):
+    items = []
+    if depth > max_depth:
+        return items
+    target = base_dir if not rel_dir else f"{base_dir.rstrip('/')}/{rel_dir}"
+    try:
+        client.cwd(target)
+    except Exception:
+        return items
+
+    entries = []
+    try:
+        for name, facts in client.mlsd():
+            if name in ('.', '..'):
+                continue
+            etype = (facts.get('type') or '').lower()
+            size = int(facts.get('size') or 0) if str(facts.get('size') or '').isdigit() else 0
+            modify = facts.get('modify') or ''
+            date_str = ''
+            if len(modify) >= 14 and modify[:14].isdigit():
+                try:
+                    date_str = datetime.strptime(modify[:14], '%Y%m%d%H%M%S').strftime('%Y-%m-%d %H:%M:%S')
+                except ValueError:
+                    pass
+            entries.append((name, etype == 'dir', size, date_str))
+    except Exception:
+        # Fallback LIST parser
+        lines = []
+        client.retrlines('LIST', lines.append)
+        for ln in lines:
+            parts = ln.split(None, 8)
+            if len(parts) < 9:
+                continue
+            perms, size_s, name = parts[0], parts[4], parts[8]
+            if name in ('.', '..'):
+                continue
+            is_dir = perms.startswith('d')
+            size = int(size_s) if size_s.isdigit() else 0
+            date_str = ' '.join(parts[5:8])
+            entries.append((name, is_dir, size, date_str))
+
+    for name, is_dir, size, date_str in entries:
+        sub_rel = f"{rel_dir}/{name}" if rel_dir else name
+        if is_dir:
+            items.extend(_walk_ftp_dir(client, base_dir, sub_rel, depth + 1, max_depth))
+        else:
+            low = name.lower()
+            if low.endswith('.tar.gz') or low.endswith('.sql') or low.endswith('.sql.gz'):
+                btype, btarget = classify_backup_filename(sub_rel)
+                items.append({
+                    'remote_path': f"{base_dir.rstrip('/')}/{sub_rel}",
+                    'filename': sub_rel,
+                    'backup_type': btype,
+                    'target_name': btarget,
+                    'size_mb': round(size / (1024 * 1024), 2),
+                    'date': date_str,
+                })
+    return items
+
+
+def _walk_sftp_dir(settings, base_dir, rel_dir="", depth=0, max_depth=3):
+    items = []
+    if depth > max_depth:
+        return items
+    target = base_dir if not rel_dir else f"{base_dir.rstrip('/')}/{rel_dir}"
+    ok, out, err = sftp_run_batch(settings, [f"ls -la {shlex.quote(target)}"], timeout=60)
+    if not ok:
+        if depth == 0:
+            raise RuntimeError(err)
+        return items
+
+    subdirs = []
+    for ln in out.splitlines():
+        s = ln.strip()
+        if not s or s.startswith('sftp>') or s.startswith('total '):
+            continue
+        parts = s.split(None, 8)
+        if len(parts) < 9:
+            continue
+        perms, size_s, name = parts[0], parts[4], parts[8]
+        if name in ('.', '..'):
+            continue
+        sub_rel = f"{rel_dir}/{name}" if rel_dir else name
+        if perms.startswith('d'):
+            subdirs.append(sub_rel)
+        elif perms.startswith('-'):
+            low = name.lower()
+            if low.endswith('.tar.gz') or low.endswith('.sql') or low.endswith('.sql.gz'):
+                size = int(size_s) if size_s.isdigit() else 0
+                btype, btarget = classify_backup_filename(sub_rel)
+                items.append({
+                    'remote_path': f"{base_dir.rstrip('/')}/{sub_rel}",
+                    'filename': sub_rel,
+                    'backup_type': btype,
+                    'target_name': btarget,
+                    'size_mb': round(size / (1024 * 1024), 2),
+                    'date': ' '.join(parts[5:8]),
+                })
+
+    for sub in subdirs:
+        items.extend(_walk_sftp_dir(settings, base_dir, sub, depth + 1, max_depth))
+    return items
+
+
+def list_ftp_backups():
+    """Lists restorable backups from the configured Remote FTP / FTPS / SFTP server."""
+    settings = get_backup_settings()
+    ok, cfg, err = _validate_ftp_settings(settings)
+    if not ok:
+        return False, err, []
+
+    base_dir = cfg['remote_path'] or '/'
+    try:
+        if cfg['protocol'] == 'sftp':
+            items = _walk_sftp_dir(settings, base_dir)
+        else:
+            client, _ = open_ftp_client(settings)
+            try:
+                items = _walk_ftp_dir(client, base_dir)
+            finally:
+                try:
+                    client.quit()
+                except Exception:
+                    pass
+        items.sort(key=lambda x: x.get('date') or '', reverse=True)
+        return True, f"Found {len(items)} backup file(s) on {cfg['protocol'].upper()} server {cfg['host']}.", items
+    except Exception as e:
+        return False, f"Failed to list {cfg['protocol'].upper()} backups: {e}", []
+
+
+def download_ftp_backup(remote_path, local_dest):
+    """Download a backup file from the configured FTP / FTPS / SFTP server to local_dest."""
+    settings = get_backup_settings()
+    ok, cfg, err = _validate_ftp_settings(settings)
+    if not ok:
+        raise ValueError(err)
+    if not remote_path or '..' in remote_path.split('/'):
+        raise ValueError("Invalid remote backup path.")
+
+    if cfg['protocol'] == 'sftp':
+        ok_dl, _, err_dl = sftp_run_batch(
+            settings,
+            [f"get {shlex.quote(remote_path)} {shlex.quote(local_dest)}"],
+            timeout=1800,
+        )
+        if not ok_dl:
+            raise RuntimeError(f"SFTP download failed: {err_dl}")
+        return
+
+    client, _ = open_ftp_client(settings)
+    try:
+        with open(local_dest, 'wb') as fp:
+            client.retrbinary(f"RETR {remote_path}", fp.write)
+    finally:
+        try:
+            client.quit()
+        except Exception:
+            pass
+
+
 def _prune_old_restore_jobs(max_jobs=30):
     if len(_RESTORE_JOBS) <= max_jobs:
         return
@@ -679,7 +947,7 @@ def start_restore_job(
     Launches a background backup restore job so large DB dumps / web archives never hit proxy timeouts.
     `source_type` is one of: 'local', 's3', 'upload'.
     """
-    if source_type not in ('local', 's3', 'upload'):
+    if source_type not in ('local', 's3', 'ftp', 'upload'):
         return False, None, "Invalid restore source type."
     if backup_type not in ('mysql', 'account', 'domain'):
         return False, None, "Unsupported backup type. Choose Database (MySQL), User Account, or Domain."
@@ -704,6 +972,14 @@ def start_restore_job(
         settings = get_backup_settings()
         if not settings.get('s3_bucket') or not settings.get('s3_access_key') or not settings.get('s3_secret_key'):
             return False, None, "S3 / Spaces credentials are not configured."
+        _, source_hint = classify_backup_filename(source_identifier)
+    elif source_type == 'ftp':
+        if not source_identifier or '..' in source_identifier.split('/'):
+            return False, None, "Invalid remote FTP/SFTP path."
+        settings = get_backup_settings()
+        ok_ftp, _, err_ftp = _validate_ftp_settings(settings)
+        if not ok_ftp:
+            return False, None, err_ftp
         _, source_hint = classify_backup_filename(source_identifier)
 
     # Pre-validate target name synchronously for immediate user feedback
@@ -763,6 +1039,13 @@ def start_restore_job(
                 )
                 _log_backup_event(f"Downloading s3://{bucket}/{source_identifier}...")
                 client.download_file(bucket, source_identifier, tmp_s3_path)
+                work_path = tmp_s3_path
+            elif source_type == 'ftp':
+                os.makedirs('/tmp/lite_cpanel_restore', exist_ok=True)
+                ext = '.tar.gz' if source_identifier.lower().endswith('.tar.gz') else ('.sql.gz' if source_identifier.lower().endswith('.sql.gz') else '.sql')
+                tmp_s3_path = os.path.join('/tmp/lite_cpanel_restore', f"ftp_{job_id}{ext}")
+                _log_backup_event(f"Downloading remote FTP/SFTP file {source_identifier}...")
+                download_ftp_backup(source_identifier, tmp_s3_path)
                 work_path = tmp_s3_path
 
             if backup_type == 'mysql':

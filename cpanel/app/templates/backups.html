@@ -8,8 +8,27 @@
         <div class="card shadow-sm border-0 border-info">
             <div class="card-body d-flex flex-wrap justify-content-between align-items-center gap-3">
                 <div>
-                    <h5 class="card-title text-info"><i class="fas fa-hdd me-2"></i> System Backup &amp; Restore</h5>
-                    <p class="card-text text-muted mb-0">Manually trigger a full backup or restore MySQL databases, <code>/var/www</code> sites, and shared user websites (<code>/home/*/public_html</code>).</p>
+                    <h5 class="card-title text-info mb-1"><i class="fas fa-hdd me-2"></i> System Backup &amp; Restore</h5>
+                    <p class="card-text text-muted small mb-2">
+                        Manage backup scopes (MySQL Databases &amp; Website Files), schedule, and restore from Local storage, Remote FTP/SFTP, or S3 / Spaces.
+                    </p>
+                    <div class="d-flex flex-wrap gap-2 small">
+                        <span class="badge {{ 'bg-success' if settings.backup_mysql else 'bg-secondary' }}">
+                            <i class="fas fa-database me-1"></i>MySQL: {{ 'ON' if settings.backup_mysql else 'OFF' }}
+                        </span>
+                        <span class="badge {{ 'bg-success' if settings.backup_files else 'bg-secondary' }}">
+                            <i class="fas fa-folder me-1"></i>Files: {{ 'ON' if settings.backup_files else 'OFF' }}
+                        </span>
+                        <span class="badge bg-light text-dark border">
+                            Local: {{ 'ON' if settings.local_enabled else 'OFF' }}
+                        </span>
+                        <span class="badge bg-light text-dark border">
+                            {{ (settings.ftp_protocol or 'ftp')|upper }}: {{ 'ON' if settings.ftp_enabled else 'OFF' }}
+                        </span>
+                        <span class="badge bg-light text-dark border">
+                            S3: {{ 'ON' if settings.s3_enabled else 'OFF' }}
+                        </span>
+                    </div>
                 </div>
                 <div class="d-flex flex-wrap gap-2 align-items-center">
                     <button type="button" class="btn btn-outline-success" onclick="openUploadRestoreModal()">
@@ -41,156 +60,229 @@
     </div>
 </div>
 
-<div class="row mb-4">
-    <div class="col-12">
-        <div class="card shadow-sm border-0">
-            <div class="card-header bg-white border-bottom">
-                <h5 class="mb-0">Backup Configuration</h5>
-            </div>
-            <div class="card-body">
-                <form method="POST" action="{{ url_for('system.backups') }}">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <input type="hidden" name="action" value="save_settings">
-                    
-                    <ul class="nav nav-tabs mb-3" id="backupTabs" role="tablist">
-                        <li class="nav-item" role="presentation">
-                            <button class="nav-link active" id="general-tab" data-bs-toggle="tab" data-bs-target="#general" type="button" role="tab">General & Local</button>
-                        </li>
-                        <li class="nav-item" role="presentation">
-                            <button class="nav-link" id="ftp-tab" data-bs-toggle="tab" data-bs-target="#ftp" type="button" role="tab">Remote FTP</button>
-                        </li>
-                        <li class="nav-item" role="presentation">
-                            <button class="nav-link" id="s3-tab" data-bs-toggle="tab" data-bs-target="#s3" type="button" role="tab">DigitalOcean S3 / Spaces</button>
-                        </li>
-                    </ul>
-                    
-                    <div class="tab-content" id="backupTabsContent">
-                        <!-- General Tab -->
-                        <div class="tab-pane fade show active" id="general" role="tabpanel">
-                            <div class="row g-3">
-                                <div class="col-md-6">
-                                    <div class="form-check form-switch mb-3">
+<!-- 4 Main Backup Tabs: Settings | Local Backup | Remote FTP/SFTP | S3 -->
+<ul class="nav nav-tabs mb-4" id="backupMainTabs" role="tablist">
+    <li class="nav-item" role="presentation">
+        <button class="nav-link fw-bold {% if active_tab == 'settings' %}active{% endif %}" id="settings-tab" data-bs-toggle="tab" data-bs-target="#tab-settings" type="button" role="tab">
+            <i class="fas fa-sliders-h me-2 text-primary"></i>Backup Settings
+        </button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link fw-bold {% if active_tab == 'local' %}active{% endif %}" id="local-tab" data-bs-toggle="tab" data-bs-target="#tab-local" type="button" role="tab">
+            <i class="fas fa-hdd me-2 text-success"></i>Local Backups
+            <span class="badge bg-light text-dark border ms-1">{{ local_backups|length }}</span>
+        </button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link fw-bold {% if active_tab == 'ftp' %}active{% endif %}" id="ftp-tab" data-bs-toggle="tab" data-bs-target="#tab-ftp" type="button" role="tab">
+            <i class="fas fa-server me-2 text-warning"></i>Remote FTP / SFTP
+        </button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link fw-bold {% if active_tab == 's3' %}active{% endif %}" id="s3-tab" data-bs-toggle="tab" data-bs-target="#tab-s3" type="button" role="tab">
+            <i class="fas fa-cloud me-2 text-info"></i>S3 / Spaces
+        </button>
+    </li>
+</ul>
+
+<div class="tab-content" id="backupMainTabsContent">
+    <!-- TAB 1: BACKUP SETTINGS -->
+    <div class="tab-pane fade {% if active_tab == 'settings' %}show active{% endif %}" id="tab-settings" role="tabpanel">
+        <form method="POST" action="{{ url_for('system.backups') }}" id="backupSettingsForm">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="action" value="save_settings">
+
+            <!-- Scope & Schedule -->
+            <div class="card shadow-sm border-0 mb-4">
+                <div class="card-header bg-white border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <h5 class="mb-0"><i class="fas fa-tasks me-2 text-primary"></i>Backup Scope &amp; Schedule</h5>
+                    <span id="backupScopeBadge" class="badge bg-primary-subtle text-primary border border-primary-subtle"></span>
+                </div>
+                <div class="card-body">
+                    <div class="row g-4">
+                        <div class="col-lg-6">
+                            <label class="form-label fw-bold small text-uppercase text-muted">What to Back Up</label>
+                            <div class="border rounded p-3 bg-light bg-opacity-50">
+                                <div class="form-check form-switch mb-3">
+                                    <input class="form-check-input scope-toggle" type="checkbox" id="backup_mysql" name="backup_mysql" value="yes" {% if settings.backup_mysql %}checked{% endif %} onchange="updateScopeBadge()">
+                                    <label class="form-check-label fw-bold" for="backup_mysql">
+                                        <i class="fas fa-database text-primary me-1"></i> Backup MySQL / MariaDB Databases
+                                    </label>
+                                    <small class="d-block text-muted">Dumps each non-system MySQL database individually as <code>.sql</code>.</small>
+                                </div>
+                                <div class="form-check form-switch mb-0">
+                                    <input class="form-check-input scope-toggle" type="checkbox" id="backup_files" name="backup_files" value="yes" {% if settings.backup_files %}checked{% endif %} onchange="updateScopeBadge()">
+                                    <label class="form-check-label fw-bold" for="backup_files">
+                                        <i class="fas fa-folder-open text-success me-1"></i> Backup Website &amp; Account Files
+                                    </label>
+                                    <small class="d-block text-muted">Archives <code>/var/www/*</code> domains and <code>/home/*/public_html</code> shared accounts as <code>.tar.gz</code>.</small>
+                                </div>
+                                <div id="scopeWarningAlert" class="alert alert-danger py-2 px-3 small mt-3 mb-0 d-none">
+                                    Please enable at least one backup scope (MySQL Databases or Website Files).
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="col-lg-6">
+                            <label class="form-label fw-bold small text-uppercase text-muted" for="scheduleSelect">Automated Backup Schedule</label>
+                            {% set current_sched = settings.schedule if settings.schedule else 'disabled' %}
+                            <select class="form-select mb-2" name="schedule" id="scheduleSelect" required>
+                                {% if is_legacy_schedule %}
+                                <option value="" selected disabled>-- Legacy cron "{{ settings.schedule }}" — select a safe interval --</option>
+                                {% endif %}
+                                {% for val, label in schedule_presets %}
+                                <option value="{{ val }}" {% if not is_legacy_schedule and current_sched == val %}selected{% endif %}>{{ label }}</option>
+                                {% endfor %}
+                            </select>
+                            {% if is_legacy_schedule %}
+                            <div class="alert alert-warning py-1 px-2 small mb-3">
+                                <i class="fas fa-exclamation-triangle me-1"></i>
+                                Existing schedule <code>{{ settings.schedule }}</code> is not a standard preset. Pick a safe interval and save to update it.
+                            </div>
+                            {% else %}
+                            <small class="text-muted d-block mb-3" id="scheduleCronHint">
+                                {% if current_sched == 'disabled' %}
+                                    Automated backups are currently disabled.
+                                {% else %}
+                                    Cron expression: <code>{{ current_sched }}</code>
+                                {% endif %}
+                            </small>
+                            {% endif %}
+
+                            <div class="border rounded p-3">
+                                <div class="d-flex justify-content-between align-items-center mb-2">
+                                    <div class="form-check form-switch mb-0">
                                         <input class="form-check-input" type="checkbox" id="local_enabled" name="local_enabled" value="yes" {% if settings.local_enabled %}checked{% endif %}>
-                                        <label class="form-check-label fw-bold" for="local_enabled">Enable Local Backups</label>
-                                        <small class="d-block text-muted">Save backups to the <code>/backup</code> directory on this server.</small>
-                                    </div>
-                                    <div class="mb-3">
-                                        <label class="form-label">Local Retention (Days)</label>
-                                        <input type="number" class="form-control" name="retention_days" value="{{ settings.retention_days }}" min="1">
+                                        <label class="form-check-label fw-bold" for="local_enabled">Enable Local Backups (<code>/backup</code>)</label>
                                     </div>
                                 </div>
-                                <div class="col-md-6">
-                                    <label class="form-label fw-bold" for="scheduleSelect">Automated Backup Schedule</label>
-                                    <p class="text-muted small mb-2">Choose how frequently automated backups should run.</p>
-                                    {% set current_sched = settings.schedule if settings.schedule else 'disabled' %}
-                                    <select class="form-select" name="schedule" id="scheduleSelect" required>
-                                        {% if is_legacy_schedule %}
-                                        <option value="" selected disabled>-- Legacy cron "{{ settings.schedule }}" — select a safe interval --</option>
-                                        {% endif %}
-                                        {% for val, label in schedule_presets %}
-                                        <option value="{{ val }}" {% if not is_legacy_schedule and current_sched == val %}selected{% endif %}>{{ label }}</option>
-                                        {% endfor %}
-                                    </select>
-                                    {% if is_legacy_schedule %}
-                                    <div class="alert alert-warning py-1 px-2 small mt-2 mb-0">
-                                        <i class="fas fa-exclamation-triangle me-1"></i>
-                                        Existing schedule <code>{{ settings.schedule }}</code> is not a standard preset. Pick a safe interval and save to update it.
-                                    </div>
-                                    {% else %}
-                                    <small class="text-muted mt-1 d-block" id="scheduleCronHint">
-                                        {% if settings.schedule %}Cron expression: <code>{{ settings.schedule }}</code>{% else %}Automated backups are currently disabled.{% endif %}
-                                    </small>
-                                    {% endif %}
-                                </div>
+                                <label class="form-label small fw-semibold mb-1" for="retention_days">Local Retention (Days)</label>
+                                <input type="number" class="form-control form-control-sm" id="retention_days" name="retention_days" value="{{ settings.retention_days }}" min="1" style="max-width: 180px;">
                             </div>
                         </div>
-                        
-                        <!-- FTP Tab -->
-                        <div class="tab-pane fade" id="ftp" role="tabpanel">
-                            <div class="form-check form-switch mb-4">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Remote Destinations: FTP/SFTP & S3 -->
+            <div class="row g-4 mb-4">
+                <!-- Remote FTP / SFTP Settings -->
+                <div class="col-lg-6">
+                    <div class="card shadow-sm border-0 h-100">
+                        <div class="card-header bg-white border-bottom d-flex justify-content-between align-items-center">
+                            <h5 class="mb-0"><i class="fas fa-server me-2 text-warning"></i>Remote FTP / SFTP</h5>
+                            <div class="form-check form-switch mb-0">
                                 <input class="form-check-input" type="checkbox" id="ftp_enabled" name="ftp_enabled" value="yes" {% if settings.ftp_enabled %}checked{% endif %}>
-                                <label class="form-check-label fw-bold" for="ftp_enabled">Enable Remote FTP Upload</label>
+                                <label class="form-check-label small fw-bold" for="ftp_enabled">Enable Upload</label>
                             </div>
+                        </div>
+                        <div class="card-body">
                             <div class="row g-3">
-                                <div class="col-md-6">
-                                    <label class="form-label">FTP Host</label>
-                                    <input type="text" class="form-control" name="ftp_host" value="{{ settings.ftp_host }}">
+                                <div class="col-md-5">
+                                    <label class="form-label small fw-bold">Protocol</label>
+                                    {% set ftp_proto = (settings.ftp_protocol or 'ftp')|lower %}
+                                    <select class="form-select" name="ftp_protocol" id="ftpProtocolSelect" onchange="syncDefaultFtpPort()">
+                                        <option value="ftp" {% if ftp_proto == 'ftp' %}selected{% endif %}>FTP (Standard)</option>
+                                        <option value="ftps" {% if ftp_proto == 'ftps' %}selected{% endif %}>FTPS (FTP over TLS)</option>
+                                        <option value="sftp" {% if ftp_proto == 'sftp' %}selected{% endif %}>SFTP (SSH File Transfer)</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-5">
+                                    <label class="form-label small fw-bold">Host / IP</label>
+                                    <input type="text" class="form-control" name="ftp_host" value="{{ settings.ftp_host }}" placeholder="backup.example.com">
+                                </div>
+                                <div class="col-md-2">
+                                    <label class="form-label small fw-bold">Port</label>
+                                    <input type="text" class="form-control" name="ftp_port" id="ftpPortInput" value="{{ settings.ftp_port }}">
                                 </div>
                                 <div class="col-md-6">
-                                    <label class="form-label">FTP Port</label>
-                                    <input type="number" class="form-control" name="ftp_port" value="{{ settings.ftp_port }}">
+                                    <label class="form-label small fw-bold">Username</label>
+                                    <input type="text" class="form-control" name="ftp_user" value="{{ settings.ftp_user }}" autocomplete="off">
                                 </div>
                                 <div class="col-md-6">
-                                    <label class="form-label">FTP Username</label>
-                                    <input type="text" class="form-control" name="ftp_user" value="{{ settings.ftp_user }}">
+                                    <label class="form-label small fw-bold">Password</label>
+                                    <div class="input-group">
+                                        <input type="password" class="form-control" name="ftp_pass" value="{{ settings.ftp_pass }}" autocomplete="new-password">
+                                        <button class="btn btn-outline-secondary pw-toggle-btn" type="button" onclick="togglePasswordVisibility(this)">
+                                            <i class="fas fa-eye"></i>
+                                        </button>
+                                    </div>
                                 </div>
-                                <div class="col-md-6">
-                                    <label class="form-label">FTP Password</label>
-                                    <input type="password" class="form-control" name="ftp_pass" value="{{ settings.ftp_pass }}">
-                                </div>
-                                <div class="col-md-12">
-                                    <label class="form-label">Remote Path</label>
-                                    <input type="text" class="form-control" name="ftp_path" value="{{ settings.ftp_path }}" placeholder="/">
+                                <div class="col-12">
+                                    <label class="form-label small fw-bold">Remote Directory Path</label>
+                                    <input type="text" class="form-control" name="ftp_path" value="{{ settings.ftp_path }}" placeholder="/backups/server1">
                                 </div>
                             </div>
                         </div>
-                        
-                        <!-- S3 Tab -->
-                        <div class="tab-pane fade" id="s3" role="tabpanel">
-                            <div class="form-check form-switch mb-4">
+                    </div>
+                </div>
+
+                <!-- S3 / DigitalOcean Spaces Settings -->
+                <div class="col-lg-6">
+                    <div class="card shadow-sm border-0 h-100">
+                        <div class="card-header bg-white border-bottom d-flex justify-content-between align-items-center">
+                            <h5 class="mb-0"><i class="fas fa-cloud me-2 text-info"></i>S3 / DigitalOcean Spaces</h5>
+                            <div class="form-check form-switch mb-0">
                                 <input class="form-check-input" type="checkbox" id="s3_enabled" name="s3_enabled" value="yes" {% if settings.s3_enabled %}checked{% endif %}>
-                                <label class="form-check-label fw-bold" for="s3_enabled">Enable S3 / Spaces Upload</label>
+                                <label class="form-check-label small fw-bold" for="s3_enabled">Enable Upload</label>
                             </div>
+                        </div>
+                        <div class="card-body">
                             <div class="row g-3">
                                 <div class="col-md-12">
-                                    <label class="form-label">Endpoint URL</label>
+                                    <label class="form-label small fw-bold">Endpoint URL</label>
                                     <input type="text" class="form-control" name="s3_endpoint" value="{{ settings.s3_endpoint }}" placeholder="https://sfo3.digitaloceanspaces.com">
                                 </div>
                                 <div class="col-md-6">
-                                    <label class="form-label">Access Key</label>
+                                    <label class="form-label small fw-bold">Access Key</label>
                                     <input type="text" class="form-control" name="s3_access_key" value="{{ settings.s3_access_key }}">
                                 </div>
                                 <div class="col-md-6">
-                                    <label class="form-label">Secret Key</label>
-                                    <input type="password" class="form-control" name="s3_secret_key" value="{{ settings.s3_secret_key }}">
+                                    <label class="form-label small fw-bold">Secret Key</label>
+                                    <div class="input-group">
+                                        <input type="password" class="form-control" name="s3_secret_key" value="{{ settings.s3_secret_key }}" autocomplete="new-password">
+                                        <button class="btn btn-outline-secondary pw-toggle-btn" type="button" onclick="togglePasswordVisibility(this)">
+                                            <i class="fas fa-eye"></i>
+                                        </button>
+                                    </div>
                                 </div>
                                 <div class="col-md-6">
-                                    <label class="form-label">Bucket Name</label>
+                                    <label class="form-label small fw-bold">Bucket Name</label>
                                     <input type="text" class="form-control" name="s3_bucket" value="{{ settings.s3_bucket }}">
                                 </div>
                                 <div class="col-md-6">
-                                    <label class="form-label">Region</label>
+                                    <label class="form-label small fw-bold">Region</label>
                                     <input type="text" class="form-control" name="s3_region" value="{{ settings.s3_region }}" placeholder="sfo3">
                                 </div>
                                 <div class="col-md-6">
-                                    <label class="form-label">Remote Path (Prefix)</label>
+                                    <label class="form-label small fw-bold">Remote Path (Prefix)</label>
                                     <input type="text" class="form-control" name="s3_path" value="{{ settings.s3_path }}" placeholder="backups/server1">
-                                    <small class="text-muted">Optional folder prefix inside the bucket (leave blank for bucket root).</small>
                                 </div>
                                 <div class="col-md-6">
-                                    <label class="form-label">S3 Retention (Days)</label>
-                                    <input type="number" class="form-control" name="s3_retention_days" value="{{ settings.s3_retention_days }}" min="0" placeholder="Same as Local Retention ({{ settings.retention_days }} days)">
-                                    <small class="text-muted">Leave blank to use Local Retention Days, or <code>0</code> to disable S3 cleanup.</small>
+                                    <label class="form-label small fw-bold">S3 Retention (Days)</label>
+                                    <input type="number" class="form-control" name="s3_retention_days" value="{{ settings.s3_retention_days }}" min="0" placeholder="Default: {{ settings.retention_days }}d (0=off)">
                                 </div>
                             </div>
                         </div>
                     </div>
-                    
-                    <div class="mt-4 pt-3 border-top text-end">
-                        <button type="submit" class="btn btn-primary"><i class="fas fa-save me-2"></i> Save Configuration</button>
-                    </div>
-                </form>
+                </div>
             </div>
-        </div>
-    </div>
-</div>
 
-<div class="row mb-4">
-    <div class="col-12">
+            <div class="text-end">
+                <button type="submit" class="btn btn-primary px-4"><i class="fas fa-save me-2"></i> Save Configuration</button>
+            </div>
+        </form>
+    </div>
+
+    <!-- TAB 2: LOCAL BACKUPS -->
+    <div class="tab-pane fade {% if active_tab == 'local' %}show active{% endif %}" id="tab-local" role="tabpanel">
         <div class="card shadow-sm border-0">
-            <div class="card-header bg-white border-bottom d-flex justify-content-between align-items-center">
-                <h5 class="mb-0">Local Backups (<code>/backup</code>)</h5>
-                <span class="badge bg-light text-dark border">{{ local_backups|length }} file(s)</span>
+            <div class="card-header bg-white border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div class="d-flex align-items-center gap-2">
+                    <h5 class="mb-0">Local Backups (<code>/backup</code>)</h5>
+                    <span class="badge bg-light text-dark border">{{ local_backups|length }} file(s)</span>
+                </div>
+                <input type="text" id="localBackupSearch" class="form-control form-control-sm" style="max-width: 260px;" placeholder="Filter backups..." oninput="filterLocalBackups(this.value)">
             </div>
             <div class="card-body p-0">
                 <div class="table-responsive">
@@ -206,7 +298,7 @@
                         </thead>
                         <tbody>
                             {% for backup in local_backups %}
-                            <tr>
+                            <tr class="local-backup-row" data-search="{{ (backup.filename ~ ' ' ~ backup.target_name ~ ' ' ~ backup.backup_type)|lower }}">
                                 <td class="align-middle">
                                     {% if backup.backup_type == 'mysql' %}
                                     <span class="badge bg-primary-subtle text-primary border border-primary-subtle"><i class="fas fa-database me-1"></i>MySQL</span>
@@ -224,12 +316,8 @@
                                     <small class="text-muted">Target: <code>{{ backup.target_name }}</code></small>
                                     {% endif %}
                                 </td>
-                                <td class="align-middle">
-                                    {{ backup.date }}
-                                </td>
-                                <td class="align-middle">
-                                    {{ backup.size_mb }} MB
-                                </td>
+                                <td class="align-middle">{{ backup.date }}</td>
+                                <td class="align-middle">{{ backup.size_mb }} MB</td>
                                 <td class="align-middle text-end text-nowrap">
                                     <button type="button"
                                             class="btn btn-sm btn-outline-success me-1"
@@ -254,7 +342,7 @@
                             </tr>
                             {% else %}
                             <tr>
-                                <td colspan="5" class="text-center py-4 text-muted">No local backups found.</td>
+                                <td colspan="5" class="text-center py-4 text-muted">No local backups found in <code>/backup</code>.</td>
                             </tr>
                             {% endfor %}
                         </tbody>
@@ -263,12 +351,48 @@
             </div>
         </div>
     </div>
-</div>
 
-<div class="row">
-    <div class="col-12">
+    <!-- TAB 3: REMOTE FTP / SFTP BACKUPS -->
+    <div class="tab-pane fade {% if active_tab == 'ftp' %}show active{% endif %}" id="tab-ftp" role="tabpanel">
         <div class="card shadow-sm border-0">
-            <div class="card-header bg-white border-bottom d-flex justify-content-between align-items-center">
+            <div class="card-header bg-white border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div>
+                    <h5 class="mb-0">Remote FTP / SFTP Backups</h5>
+                    <small class="text-muted">
+                        Browse and restore archives stored on your configured {{ (settings.ftp_protocol or 'ftp')|upper }} server
+                        {% if settings.ftp_host %}(<code>{{ settings.ftp_host }}:{{ settings.ftp_port }}{{ settings.ftp_path }}</code>){% endif %}.
+                    </small>
+                </div>
+                <button type="button" class="btn btn-sm btn-outline-primary" id="loadFtpBtn" onclick="loadFtpBackups()">
+                    <i class="fas fa-sync-alt me-1"></i> Load FTP / SFTP Backups
+                </button>
+            </div>
+            <div class="card-body p-0">
+                <div id="ftpListMessage" class="px-3 py-3 text-muted small">
+                    Click <strong>Load FTP / SFTP Backups</strong> to list restorable files from your configured remote server.
+                </div>
+                <div class="table-responsive d-none" id="ftpTableWrapper">
+                    <table class="table table-hover mb-0">
+                        <thead class="bg-light">
+                            <tr>
+                                <th>Type</th>
+                                <th>Remote Path</th>
+                                <th>Last Modified</th>
+                                <th>Size</th>
+                                <th class="text-end">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="ftpBackupsTbody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- TAB 4: REMOTE S3 / SPACES BACKUPS -->
+    <div class="tab-pane fade {% if active_tab == 's3' %}show active{% endif %}" id="tab-s3" role="tabpanel">
+        <div class="card shadow-sm border-0">
+            <div class="card-header bg-white border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <div>
                     <h5 class="mb-0">Remote S3 / Spaces Backups</h5>
                     <small class="text-muted">Browse and restore backup archives stored in your configured S3 / DigitalOcean Spaces bucket.</small>
@@ -394,6 +518,48 @@
 </div>
 
 <script>
+function updateScopeBadge() {
+    const mysqlOn = document.getElementById('backup_mysql')?.checked;
+    const filesOn = document.getElementById('backup_files')?.checked;
+    const badge = document.getElementById('backupScopeBadge');
+    const warn = document.getElementById('scopeWarningAlert');
+    if (badge) {
+        if (mysqlOn && filesOn) badge.textContent = 'Scope: MySQL + Files';
+        else if (mysqlOn) badge.textContent = 'Scope: MySQL Only';
+        else if (filesOn) badge.textContent = 'Scope: Files Only';
+        else badge.textContent = 'Scope: None Selected';
+    }
+    if (warn) warn.classList.toggle('d-none', Boolean(mysqlOn || filesOn));
+}
+
+function syncDefaultFtpPort() {
+    const proto = document.getElementById('ftpProtocolSelect')?.value;
+    const portEl = document.getElementById('ftpPortInput');
+    if (!portEl) return;
+    const cur = (portEl.value || '').trim();
+    if (proto === 'sftp' && (cur === '' || cur === '21')) {
+        portEl.value = '22';
+    } else if ((proto === 'ftp' || proto === 'ftps') && (cur === '' || cur === '22')) {
+        portEl.value = '21';
+    }
+}
+
+document.getElementById('backupSettingsForm')?.addEventListener('submit', function (e) {
+    const mysqlOn = document.getElementById('backup_mysql')?.checked;
+    const filesOn = document.getElementById('backup_files')?.checked;
+    if (!mysqlOn && !filesOn) {
+        e.preventDefault();
+        updateScopeBadge();
+    }
+});
+
+function filterLocalBackups(q) {
+    const term = (q || '').trim().toLowerCase();
+    document.querySelectorAll('.local-backup-row').forEach(row => {
+        row.style.display = (!term || (row.dataset.search || '').includes(term)) ? '' : 'none';
+    });
+}
+
 document.getElementById('scheduleSelect')?.addEventListener('change', function () {
     const hint = document.getElementById('scheduleCronHint');
     if (!hint) return;
@@ -456,7 +622,7 @@ function openRestoreModal(sourceType, identifier, backupType, targetName) {
         infoBox.classList.remove('d-none');
         uploadGrp.classList.add('d-none');
         uploadInput.required = false;
-        const prefix = sourceType === 's3' ? '[S3] ' : '[Local] ';
+        const prefix = sourceType === 's3' ? '[S3] ' : (sourceType === 'ftp' ? '[FTP/SFTP] ' : '[Local] ');
         document.getElementById('restoreSourceDisplay').textContent = prefix + (identifier || '');
     }
 
@@ -574,29 +740,29 @@ document.getElementById('restoreBackupForm')?.addEventListener('submit', async f
     }
 });
 
-async function loadS3Backups() {
-    const btn = document.getElementById('loadS3Btn');
-    const msgEl = document.getElementById('s3ListMessage');
-    const wrap = document.getElementById('s3TableWrapper');
-    const tbody = document.getElementById('s3BackupsTbody');
+async function loadRemoteBackups(cfg) {
+    const btn = document.getElementById(cfg.btnId);
+    const msgEl = document.getElementById(cfg.msgId);
+    const wrap = document.getElementById(cfg.wrapId);
+    const tbody = document.getElementById(cfg.tbodyId);
 
     btn.disabled = true;
     msgEl.className = 'px-3 py-3 text-muted small';
-    msgEl.textContent = 'Connecting to S3 / DigitalOcean Spaces...';
+    msgEl.textContent = cfg.connectingText;
     wrap.classList.add('d-none');
     tbody.innerHTML = '';
 
     try {
-        const resp = await fetch("{{ url_for('system.backups_s3_list') }}", { headers: { 'Accept': 'application/json' } });
+        const resp = await fetch(cfg.endpoint, { headers: { 'Accept': 'application/json' } });
         const data = await resp.json();
         if (!resp.ok || !data.success) {
             msgEl.className = 'px-3 py-3 text-danger small';
-            msgEl.textContent = data.message || 'Failed to load S3 backups.';
+            msgEl.textContent = data.message || cfg.errorText;
             return;
         }
         const items = data.items || [];
         if (!items.length) {
-            msgEl.textContent = 'No backup objects found in configured S3 bucket.';
+            msgEl.textContent = cfg.emptyText;
             return;
         }
         msgEl.textContent = data.message;
@@ -612,7 +778,7 @@ async function loadS3Backups() {
 
             const tdKey = document.createElement('td');
             tdKey.className = 'align-middle font-monospace text-primary';
-            tdKey.textContent = item.s3_key;
+            tdKey.textContent = item[cfg.keyField];
 
             const tdDate = document.createElement('td');
             tdDate.className = 'align-middle';
@@ -628,8 +794,8 @@ async function loadS3Backups() {
             rBtn.type = 'button';
             rBtn.className = 'btn btn-sm btn-outline-success';
             rBtn.innerHTML = '<i class="fas fa-undo me-1"></i>Restore';
-            rBtn.dataset.source = 's3';
-            rBtn.dataset.identifier = item.s3_key;
+            rBtn.dataset.source = cfg.sourceType;
+            rBtn.dataset.identifier = item[cfg.keyField];
             rBtn.dataset.type = item.backup_type;
             rBtn.dataset.target = item.target_name || '';
             rBtn.addEventListener('click', function () { openRestoreFromButton(this); });
@@ -641,10 +807,40 @@ async function loadS3Backups() {
         wrap.classList.remove('d-none');
     } catch (err) {
         msgEl.className = 'px-3 py-3 text-danger small';
-        msgEl.textContent = 'Error querying S3 backups: ' + err.message;
+        msgEl.textContent = 'Error querying remote backups: ' + err.message;
     } finally {
         btn.disabled = false;
     }
+}
+
+function loadS3Backups() {
+    return loadRemoteBackups({
+        endpoint: "{{ url_for('system.backups_s3_list') }}",
+        sourceType: 's3',
+        keyField: 's3_key',
+        btnId: 'loadS3Btn',
+        msgId: 's3ListMessage',
+        wrapId: 's3TableWrapper',
+        tbodyId: 's3BackupsTbody',
+        connectingText: 'Connecting to S3 / DigitalOcean Spaces...',
+        errorText: 'Failed to load S3 backups.',
+        emptyText: 'No backup objects found in configured S3 bucket.',
+    });
+}
+
+function loadFtpBackups() {
+    return loadRemoteBackups({
+        endpoint: "{{ url_for('system.backups_ftp_list') }}",
+        sourceType: 'ftp',
+        keyField: 'remote_path',
+        btnId: 'loadFtpBtn',
+        msgId: 'ftpListMessage',
+        wrapId: 'ftpTableWrapper',
+        tbodyId: 'ftpBackupsTbody',
+        connectingText: 'Connecting to Remote FTP / SFTP server...',
+        errorText: 'Failed to load Remote FTP / SFTP backups.',
+        emptyText: 'No backup files found in configured remote FTP / SFTP directory.',
+    });
 }
 
 async function refreshBackupLog() {
@@ -663,5 +859,7 @@ function openBackupLogModal() {
     bootstrap.Modal.getOrCreateInstance(document.getElementById('backupLogModal')).show();
     refreshBackupLog();
 }
+
+updateScopeBadge();
 </script>
 {% endblock %}
