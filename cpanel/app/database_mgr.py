@@ -1588,3 +1588,210 @@ def clear_db_slowlog(db_name, role='admin', username=None):
         return True, f"Cleared MySQL slow query log for '{db_name}'."
     except OSError as exc:
         return False, f"Failed to clear slow query log: {exc}"
+
+
+def resolve_db_slowlog_download_path(db_name, role='admin', username=None):
+    """Sync and validate a per-DB slow log file path for download."""
+    if not db_name or not _SAFE_DB_RE.match(db_name):
+        return False, "", "Invalid database name."
+    if role == 'user':
+        if not username or db_name not in _get_user_owned_databases(username):
+            return False, "", "Access denied: you do not own this database."
+    try:
+        sync_mysql_slow_logs()
+    except Exception:
+        pass
+    try:
+        _, log_path = _resolve_db_slowlog_owner_and_path(db_name)
+    except ValueError as exc:
+        return False, "", str(exc)
+    if not os.path.isfile(log_path):
+        return False, "", f"Slow query log file does not exist yet for '{db_name}'."
+    return True, log_path, "OK"
+
+
+def _row_belongs_to_user(row, owned_dbs, owned_mysql_users):
+    """Return True if a SHOW FULL PROCESSLIST row belongs to the shared hosting user."""
+    row_db = (row.get('db') or '').strip()
+    row_user = (row.get('User') or '').strip()
+    if row_user.lower() in {'system user', 'event_scheduler'} or _is_system_user(row_user):
+        return False
+    if row_db and row_db in owned_dbs:
+        return True
+    if row_user and row_user in owned_mysql_users:
+        return True
+    return False
+
+
+def get_mysql_live_processlist(role='admin', username=None, include_sleep=True):
+    """Return live MySQL/MariaDB server stats, active/sleeping processlist, and connection counts."""
+    result = {
+        'online': False,
+        'summary': {
+            'threads_connected': 0,
+            'threads_running': 0,
+            'max_connections': 0,
+            'slow_queries': 0,
+            'queries_per_sec': 0.0,
+            'uptime_sec': 0,
+            'uptime_human': '0s',
+            'visible_connections': 0,
+            'active_queries': 0,
+        },
+        'processes': [],
+        'by_user': [],
+        'by_db': [],
+    }
+    conn = get_mysql_connection()
+    if not conn:
+        return result
+
+    try:
+        owned_dbs = set()
+        owned_mysql_users = set()
+        if role == 'user' and username:
+            owned_dbs = set(_get_user_owned_databases(username))
+            owned_mysql_users = set(get_all_mysql_users(role='user', username=username))
+
+        with conn.cursor() as cur:
+            cur.execute(
+                "SHOW GLOBAL STATUS WHERE Variable_name IN "
+                "('Threads_connected', 'Threads_running', 'Slow_queries', 'Queries', 'Uptime')"
+            )
+            st_map = {r['Variable_name']: r['Value'] for r in cur.fetchall()}
+            cur.execute("SHOW GLOBAL VARIABLES LIKE 'max_connections'")
+            mc_row = cur.fetchone()
+            cur.execute("SHOW FULL PROCESSLIST")
+            raw_procs = cur.fetchall() or []
+
+        uptime_sec = int(st_map.get('Uptime', 0) or 0)
+        queries = int(st_map.get('Queries', 0) or 0)
+        if uptime_sec >= 86400:
+            up_h = f"{uptime_sec / 86400.0:.1f}d"
+        elif uptime_sec >= 3600:
+            up_h = f"{uptime_sec / 3600.0:.1f}h"
+        elif uptime_sec >= 60:
+            up_h = f"{uptime_sec // 60}m"
+        else:
+            up_h = f"{uptime_sec}s"
+
+        result['online'] = True
+        result['summary'].update({
+            'threads_connected': int(st_map.get('Threads_connected', 0) or 0),
+            'threads_running': int(st_map.get('Threads_running', 0) or 0),
+            'max_connections': int(mc_row['Value']) if mc_row and mc_row.get('Value') else 0,
+            'slow_queries': int(st_map.get('Slow_queries', 0) or 0),
+            'queries_per_sec': round(queries / uptime_sec, 3) if uptime_sec > 0 else 0.0,
+            'uptime_sec': uptime_sec,
+            'uptime_human': up_h,
+        })
+
+        user_counts = {}
+        db_counts = {}
+        processes = []
+        active_count = 0
+
+        for row in raw_procs:
+            if role == 'user' and not _row_belongs_to_user(row, owned_dbs, owned_mysql_users):
+                continue
+            cmd = (row.get('Command') or '').strip()
+            info_txt = row.get('Info')
+            if isinstance(info_txt, bytes):
+                info_txt = info_txt.decode('utf-8', errors='replace')
+            info_txt = (info_txt or '').strip()
+
+            # Exclude our own SHOW FULL PROCESSLIST query
+            if info_txt.upper() == 'SHOW FULL PROCESSLIST':
+                continue
+
+            u_name = (row.get('User') or '').strip()
+            db_name = (row.get('db') or '').strip() or '-'
+            user_counts[u_name] = user_counts.get(u_name, 0) + 1
+            db_counts[db_name] = db_counts.get(db_name, 0) + 1
+            if cmd != 'Sleep':
+                active_count += 1
+
+            if not include_sleep and cmd == 'Sleep':
+                continue
+
+            is_system_proc = (
+                u_name.lower() in {'system user', 'event_scheduler'}
+                or _is_system_user(u_name)
+            )
+            processes.append({
+                'id': int(row.get('Id') or 0),
+                'user': u_name,
+                'host': (row.get('Host') or '').strip(),
+                'db': db_name,
+                'command': cmd,
+                'time': int(row.get('Time') or 0),
+                'state': (row.get('State') or '').strip(),
+                'info': info_txt,
+                'killable': not is_system_proc,
+            })
+
+        processes.sort(key=lambda p: (0 if p['command'] != 'Sleep' else 1, -p['time'], p['id']))
+        result['processes'] = processes
+        result['summary']['visible_connections'] = sum(user_counts.values())
+        result['summary']['active_queries'] = active_count
+        result['by_user'] = sorted(
+            [{'name': k, 'count': v} for k, v in user_counts.items()],
+            key=lambda x: x['count'],
+            reverse=True,
+        )
+        result['by_db'] = sorted(
+            [{'name': k, 'count': v} for k, v in db_counts.items() if k != '-'],
+            key=lambda x: x['count'],
+            reverse=True,
+        )
+        return result
+    except Exception:
+        return result
+    finally:
+        conn.close()
+
+
+def kill_mysql_process(process_id, mode='query', role='admin', username=None):
+    """Terminate an active MySQL query (KILL QUERY) or connection (KILL) with RBAC checks."""
+    try:
+        pid = int(process_id)
+    except (TypeError, ValueError):
+        return False, "Invalid MySQL thread ID."
+    if pid <= 0:
+        return False, "Invalid MySQL thread ID."
+    if mode not in ('query', 'connection'):
+        return False, "Invalid kill mode."
+
+    conn = get_mysql_connection()
+    if not conn:
+        return False, "Could not connect to database server."
+
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SHOW FULL PROCESSLIST")
+            procs = cur.fetchall() or []
+            target = next((r for r in procs if int(r.get('Id') or 0) == pid), None)
+            if not target:
+                return False, f"Process ID {pid} is no longer active."
+
+            t_user = (target.get('User') or '').strip()
+            if t_user.lower() in {'system user', 'event_scheduler'} or _is_system_user(t_user):
+                return False, f"Refused to terminate protected system thread ({t_user})."
+
+            if role == 'user':
+                owned_dbs = set(_get_user_owned_databases(username))
+                owned_mysql_users = set(get_all_mysql_users(role='user', username=username))
+                if not _row_belongs_to_user(target, owned_dbs, owned_mysql_users):
+                    return False, "Access denied: you cannot terminate another user's MySQL thread."
+
+            if mode == 'query':
+                cur.execute("KILL QUERY %s", (pid,))
+            else:
+                cur.execute("KILL %s", (pid,))
+        conn.commit()
+        action_lbl = "Query cancelled" if mode == 'query' else "Connection terminated"
+        return True, f"{action_lbl} for thread ID {pid} (user: {t_user})."
+    except pymysql.MySQLError as exc:
+        return False, f"MySQL error: {exc}"
+    finally:
+        conn.close()

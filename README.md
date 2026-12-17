@@ -84,7 +84,8 @@ It bundles a full automated LAMP/LEMP stack installer alongside a browser-based 
 - Create MySQL/MariaDB databases with a dedicated user and strong password
 - **Full MySQL User Management** — Attach new or existing users (auto-prefixed per shared account) with **Read Only** or **Read & Write** grants, modify permissions, detach from databases, delete users, change passwords, and restrict host access (`localhost`, specific IP, or `%`)
 - **Large Database Import** — Stream `.sql`, `.sql.gz`, `.gz`, or Zip-Slip-validated `.zip` dumps via browser upload (up to 1 GB with XHR progress) or direct **Server / Home File** selection directly into native `mysql`/`mariadb` CLI in a background worker with live status polling
-- **Per-User & Per-Database MySQL Slow Query Logs** — Admin global MariaDB slow query capture (`log_output = FILE` only) with an automated 1-minute incremental splitter (`run_mysql_slowlog_sync.py`) writing per-database logs into `/home/<user>/tmp/mysql-<db>-slow.log` (or `/var/log/lite-cpanel/mysql_slowlogs/` for admin DBs), with per-DB enable/disable toggles, on-demand Sync & View modal, and Clear controls for both shared users and Admin
+- **Per-User & Per-Database MySQL Slow Query Logs (`/databases/slow-logs`)** — Dedicated slow query log manager with Admin global MariaDB slow query capture (`log_output = FILE` only) and an automated 1-minute incremental splitter (`run_mysql_slowlog_sync.py`) writing per-database logs into `/home/<user>/tmp/mysql-<db>-slow.log` (or `/var/log/lite-cpanel/mysql_slowlogs/` for admin DBs), with per-DB enable/disable toggles, on-demand Sync & View modal, file download, and Clear controls for both shared users and Admin
+- **MySQL Live Queries & Connections (`/databases/live`)** — Dedicated real-time MySQL/MariaDB monitor (`SHOW FULL PROCESSLIST`) with configurable auto-refresh (`2s` / `5s` / `Paused`), connection counts by MySQL user and database, `Hide Sleep` and search filters, full SQL inspector modal, and RBAC-scoped `Kill Query` / `Kill Conn` thread termination
 - **Safe delete** — automatically removes the associated MySQL user when a database is deleted (or revokes only the specific grants if the user is shared)
 - One-click **phpMyAdmin login** via secure single-sign-on token bridge
 
@@ -390,6 +391,8 @@ Lite-cPanel-Shared/
 │           ├── processes.html
 │           ├── docker.html
 │           ├── databases.html
+│           ├── databases_live.html
+│           ├── databases_slowlogs.html
 │           ├── mongodb.html
 │           ├── filemanager.html
 │           ├── ftp.html

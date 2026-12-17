@@ -1,5 +1,12 @@
 # Updates:
 
+## 18.12.2026 (MySQL Live Queries & Slow Query Log Pages)
+
+- **Dedicated MySQL Live Queries & Slow Query Log Pages (`database_mgr.py`, `routes_databases.py`, `databases_live.html`, `databases_slowlogs.html`, `databases.html`, `base.html`, `dashboard.html`)**:
+  - Moved **MySQL Slow Query Logs** to a dedicated page (`/databases/slow-logs`, `databases_slowlogs.html`) with search filtering, per-DB `.log` download (`/databases/slow-logs/download/<db_name>`), Admin global `FILE` capture config, and per-DB enable/disable/view/clear controls.
+  - Added a dedicated **MySQL Live Queries & Connections** page (`/databases/live`, `databases_live.html`) backed by `/api/databases/live` and `/api/databases/kill`: shows live Connections, Running Queries, Slow Queries, Queries/s, Uptime, per-user & per-DB connection breakdown pills, `SHOW FULL PROCESSLIST` with `Hide Sleep` & search filters, full SQL inspector modal, configurable auto-refresh (`2s`/`5s`/`Paused`), and RBAC-scoped `KILL QUERY` / `KILL` thread controls (strictly scoped to owned DBs/users for shared accounts).
+
+
 ## 17.12.2026 (Admin Dashboard Telemetry, PHP-FPM & MySQL Slow Log Managers)
 
 - **Enhanced Admin System Dashboard (`routes_dashboard.py`, `dashboard.html`)**:

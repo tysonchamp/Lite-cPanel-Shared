@@ -317,6 +317,20 @@
                             <div class="cp-tool-desc">Create databases, manage users &amp; open phpMyAdmin</div>
                         </div>
                     </a>
+                    <a href="{{ url_for('databases.databases_live') }}" class="cp-tool-tile" data-search="mysql live queries connections processlist running kill query">
+                        <span class="cp-tool-icon bg-warning bg-opacity-10 text-warning"><i class="fas fa-bolt"></i></span>
+                        <div>
+                            <div class="cp-tool-title">MySQL Live Queries</div>
+                            <div class="cp-tool-desc">Monitor running queries, connections &amp; terminate threads</div>
+                        </div>
+                    </a>
+                    <a href="{{ url_for('databases.databases_slow_logs') }}" class="cp-tool-tile" data-search="mysql slow query log file per database debug">
+                        <span class="cp-tool-icon bg-info bg-opacity-10 text-info"><i class="fas fa-stopwatch"></i></span>
+                        <div>
+                            <div class="cp-tool-title">MySQL Slow Query Logs</div>
+                            <div class="cp-tool-desc">Inspect &amp; manage per-database slow query log files</div>
+                        </div>
+                    </a>
                     <a href="{{ url_for('databases.mongodb_route') }}" class="cp-tool-tile" data-search="mongodb nosql database user">
                         <span class="cp-tool-icon bg-success bg-opacity-10 text-success"><i class="fas fa-leaf"></i></span>
                         <div>
@@ -642,11 +656,19 @@
 
     <div class="col-lg-6">
         <div class="card h-100">
-            <div class="card-header d-flex justify-content-between align-items-center">
+            <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
                 <h6 class="mb-0 fw-bold"><i class="fas fa-database me-2 text-primary"></i>MySQL / MariaDB</h6>
-                <a href="{{ url_for('databases.databases') }}" class="btn btn-sm btn-link text-decoration-none p-0 small fw-semibold">
-                    Manage <i class="fas fa-external-link-alt fa-xs ms-1"></i>
-                </a>
+                <div class="d-flex align-items-center gap-3">
+                    <a href="{{ url_for('databases.databases_live') }}" class="btn btn-sm btn-link text-decoration-none p-0 small fw-semibold">
+                        <i class="fas fa-bolt text-warning me-1"></i>Live Queries
+                    </a>
+                    <a href="{{ url_for('databases.databases_slow_logs') }}" class="btn btn-sm btn-link text-decoration-none p-0 small fw-semibold">
+                        <i class="fas fa-stopwatch text-info me-1"></i>Slow Logs
+                    </a>
+                    <a href="{{ url_for('databases.databases') }}" class="btn btn-sm btn-link text-decoration-none p-0 small fw-semibold">
+                        Manage <i class="fas fa-external-link-alt fa-xs ms-1"></i>
+                    </a>
+                </div>
             </div>
             <div class="card-body">
                 <div class="row g-3">

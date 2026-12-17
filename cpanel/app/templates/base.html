@@ -401,6 +401,12 @@
         <a href="{{ url_for('databases.databases') }}" class="{{ 'active' if ep == 'databases.databases' else '' }}">
             <i class="fas fa-database text-primary"></i> Databases
         </a>
+        <a href="{{ url_for('databases.databases_live') }}" class="{{ 'active' if ep == 'databases.databases_live' else '' }}">
+            <i class="fas fa-bolt text-warning"></i> MySQL Live Queries
+        </a>
+        <a href="{{ url_for('databases.databases_slow_logs') }}" class="{{ 'active' if ep == 'databases.databases_slow_logs' else '' }}">
+            <i class="fas fa-stopwatch text-info"></i> MySQL Slow Logs
+        </a>
         <a href="{{ url_for('databases.mongodb_route') }}" class="{{ 'active' if ep == 'databases.mongodb_route' else '' }}">
             <i class="fas fa-leaf text-success"></i> MongoDB
         </a>
