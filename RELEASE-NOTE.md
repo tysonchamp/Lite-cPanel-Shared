@@ -1,5 +1,12 @@
 # Updates:
 
+# 17.12.2026 (PHP-FPM Slow Log Manager)
+
+- **Per-User & Global PHP-FPM Slow Log Manager (`isolation_mgr.py`, `php_mgr.py`, `routes_php.py`, `php.html`, `dashboard.html`)**:
+  - Added a **PHP-FPM Slow Log** tab (`/php?tab=slowlog`) accessible to both **shared users** (for their own isolated PHP-FPM pools) and **Admin** (for any user's isolated pool as well as global `www.conf` pools).
+  - Persists per-user slow log state and threshold (`1s`–`60s`) in SQLite `php_slowlog_settings`, writes `slowlog = /home/<user>/tmp/php<ver>-fpm-slow.log` and `request_slowlog_timeout` into isolated pool configs (`/etc/lite-cpanel/php-fpm/<ver>/<user>.conf`), sets `kernel.yama.ptrace_scope = 1` and `ptrace peer=lite-cpanel-user-php,` in AppArmor so isolated FPM masters can trace their own worker processes, and provides an in-panel slow log viewer and clear action.
+
+
 ## 16.12.2026 (Remote Curl Bootstrapper, Lite-cPanel Data Migration Tool, Git CI/CD Pipeline, Backup & Restore Upgrade, MySQL User Management & Large DB Import)
 
 - **Lite cPanel to Lite cPanel Data Migration Tool (`migration_mgr.py`, `routes_migration.py`, `admin_migration.html`, `base.html`, `dashboard.html`, `cpanel.py`, `install_cpanel.sh`)**:

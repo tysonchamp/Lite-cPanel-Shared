@@ -2232,3 +2232,255 @@ def save_php_ini_settings(version, sapi, submitted):
     except Exception as e:
         return False, f"Failed to save php.ini: {str(e)}"
 
+
+def _resolve_global_slowlog_path(version, configured_path=None):
+    """Return validated slowlog path under /var/log for a global PHP-FPM pool."""
+    if not is_valid_php_version(version):
+        raise ValueError("Invalid PHP version.")
+    default_path = f"/var/log/php{version}-fpm-slow.log"
+    candidate = (configured_path or default_path).strip() or default_path
+    abs_cand = os.path.abspath(candidate)
+    var_log_abs = os.path.abspath("/var/log")
+    if os.path.commonpath([var_log_abs, abs_cand]) != var_log_abs:
+        abs_cand = default_path
+    if os.path.islink(abs_cand):
+        raise ValueError("Refusing to access symlinked slowlog file.")
+    return abs_cand
+
+
+def _parse_pool_slowlog_conf(pool_conf_path, version):
+    """Parse slowlog and request_slowlog_timeout from [www] pool config."""
+    slow_path = f"/var/log/php{version}-fpm-slow.log"
+    timeout_sec = 2
+    enabled = False
+    if not os.path.isfile(pool_conf_path):
+        return False, timeout_sec, slow_path
+
+    raw_timeout = ""
+    raw_slowlog = ""
+    in_www = True
+    try:
+        with open(pool_conf_path, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                s = line.strip()
+                if not s or s.startswith(";"):
+                    continue
+                if s.startswith("[") and s.endswith("]"):
+                    in_www = (s == "[www]")
+                    continue
+                if not in_www or "=" not in s:
+                    continue
+                k, v = [p.strip() for p in s.split("=", 1)]
+                v = v.split(";", 1)[0].strip().strip('"\'')
+                if k == "slowlog" and v:
+                    raw_slowlog = v
+                elif k == "request_slowlog_timeout" and v:
+                    raw_timeout = v
+    except OSError:
+        pass
+
+    if raw_slowlog:
+        try:
+            slow_path = _resolve_global_slowlog_path(version, raw_slowlog)
+        except ValueError:
+            pass
+
+    if raw_timeout:
+        m = re.match(r"^(\d+)\s*([smhd]?)$", raw_timeout.lower())
+        if m:
+            num = int(m.group(1))
+            unit = m.group(2) or "s"
+            mult = {"s": 1, "m": 60, "h": 3600, "d": 86400}.get(unit, 1)
+            sec = num * mult
+            if sec > 0:
+                enabled = bool(raw_slowlog)
+                timeout_sec = max(1, min(60, sec))
+            else:
+                enabled = False
+
+    return enabled, timeout_sec, slow_path
+
+
+def get_global_slowlog_pools():
+    """Return global PHP-FPM slowlog status for every installed FPM version."""
+    pools = []
+    for v in get_installed_php_versions():
+        if not v.get("has_fpm"):
+            continue
+        ver = v["version"]
+        pool_conf = f"/etc/php/{ver}/fpm/pool.d/www.conf"
+        enabled, timeout_sec, slow_path = _parse_pool_slowlog_conf(pool_conf, ver)
+        exists = os.path.isfile(slow_path)
+        size_kb = round(os.path.getsize(slow_path) / 1024.0, 1) if exists else 0.0
+        pools.append({
+            "version": ver,
+            "pool_conf": pool_conf,
+            "conf_exists": os.path.isfile(pool_conf),
+            "enabled": enabled,
+            "timeout_seconds": timeout_sec,
+            "slowlog_path": slow_path,
+            "exists": exists,
+            "size_kb": size_kb,
+            "fpm_status": v.get("fpm_status", "inactive"),
+        })
+    return pools
+
+
+def _update_www_pool_slowlog_file(pool_conf, slow_path, enabled, timeout_val):
+    """Update slowlog & request_slowlog_timeout inside [www] section of www.conf."""
+    with open(pool_conf, "r", encoding="utf-8", errors="replace") as f:
+        lines = f.readlines()
+
+    new_lines = []
+    in_www = False
+    www_found = False
+    directives_written = False
+
+    def _emit_directives():
+        if enabled:
+            return [
+                f"slowlog = {slow_path}\n",
+                f"request_slowlog_timeout = {timeout_val}s\n",
+            ]
+        return [
+            f"; slowlog = {slow_path}\n",
+            "request_slowlog_timeout = 0\n",
+        ]
+
+    for line in lines:
+        s = line.strip()
+        if s.startswith("[") and s.endswith("]"):
+            if in_www and not directives_written:
+                new_lines.extend(_emit_directives())
+                directives_written = True
+            in_www = (s == "[www]")
+            if in_www:
+                www_found = True
+            new_lines.append(line)
+            continue
+
+        if in_www and s and not s.startswith(";") and "=" in s:
+            key = s.split("=", 1)[0].strip()
+            if key in ("slowlog", "request_slowlog_timeout"):
+                continue
+        new_lines.append(line)
+
+    if not www_found:
+        if new_lines and not new_lines[-1].endswith("\n"):
+            new_lines[-1] += "\n"
+        new_lines.append("\n[www]\n")
+        new_lines.extend(_emit_directives())
+    elif in_www and not directives_written:
+        if new_lines and not new_lines[-1].endswith("\n"):
+            new_lines[-1] += "\n"
+        new_lines.extend(_emit_directives())
+
+    with open(pool_conf, "w", encoding="utf-8") as f:
+        f.writelines(new_lines)
+
+
+def set_global_slowlog(version, enabled, timeout_seconds=2):
+    """Enable or disable PHP-FPM slowlog on one or all global www.conf pools."""
+    try:
+        timeout_val = int(timeout_seconds)
+    except (TypeError, ValueError):
+        return False, "Slow log threshold must be an integer number of seconds (1-60)."
+    if timeout_val < 1 or timeout_val > 60:
+        return False, "Slow log threshold must be between 1 and 60 seconds."
+
+    installed_fpm = [v["version"] for v in get_installed_php_versions() if v.get("has_fpm")]
+    if version == "all":
+        targets = installed_fpm
+    else:
+        if not is_valid_php_version(version) or version not in installed_fpm:
+            return False, f"PHP {version} FPM is not installed."
+        targets = [version]
+
+    if not targets:
+        return False, "No PHP-FPM versions are installed."
+
+    updated = []
+    errors = []
+    for ver in targets:
+        pool_conf = f"/etc/php/{ver}/fpm/pool.d/www.conf"
+        if not os.path.isfile(pool_conf):
+            errors.append(f"PHP {ver}: pool config not found ({pool_conf})")
+            continue
+        slow_path = f"/var/log/php{ver}-fpm-slow.log"
+        orig_content = None
+        try:
+            with open(pool_conf, "r", encoding="utf-8", errors="replace") as f:
+                orig_content = f.read()
+            _update_www_pool_slowlog_file(pool_conf, slow_path, bool(enabled), timeout_val)
+
+            fpm_bin = f"/usr/sbin/php-fpm{ver}"
+            if os.path.exists(fpm_bin):
+                chk = subprocess.run([fpm_bin, "-t"], capture_output=True, text=True)
+                if chk.returncode != 0:
+                    with open(pool_conf, "w", encoding="utf-8") as f:
+                        f.write(orig_content)
+                    errors.append(f"PHP {ver} config test failed: {(chk.stderr or chk.stdout).strip()}")
+                    continue
+
+            svc = f"php{ver}-fpm"
+            if _get_service_status(svc) == "active":
+                subprocess.run(["systemctl", "restart", svc], capture_output=True, text=True, check=False)
+            updated.append(ver)
+        except Exception as exc:
+            if orig_content is not None:
+                try:
+                    with open(pool_conf, "w", encoding="utf-8") as f:
+                        f.write(orig_content)
+                except OSError:
+                    pass
+            errors.append(f"PHP {ver}: {exc}")
+
+    if errors and not updated:
+        return False, "; ".join(errors)
+    state_lbl = f"enabled ({timeout_val}s)" if enabled else "disabled"
+    msg = f"Global PHP-FPM slow log {state_lbl} for PHP {', '.join(updated)}."
+    if errors:
+        msg += f" Warnings: {'; '.join(errors)}"
+    return True, msg
+
+
+def read_global_slowlog(version, max_lines=250):
+    """Return (ok, content, path) for a global PHP-FPM slowlog."""
+    if not is_valid_php_version(version):
+        return False, "Invalid PHP version.", ""
+    pool_conf = f"/etc/php/{version}/fpm/pool.d/www.conf"
+    _, _, slow_path = _parse_pool_slowlog_conf(pool_conf, version)
+    try:
+        slow_path = _resolve_global_slowlog_path(version, slow_path)
+    except ValueError as exc:
+        return False, str(exc), ""
+    if not os.path.isfile(slow_path):
+        return True, "(Slow log file does not exist yet — no slow requests recorded since enabling.)", slow_path
+    try:
+        with open(slow_path, "r", encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()
+        content = "".join(lines[-max_lines:])
+        return True, content or "(Slow log file is empty.)", slow_path
+    except OSError as exc:
+        return False, f"Unable to read slow log: {exc}", slow_path
+
+
+def clear_global_slowlog(version):
+    """Truncate a global PHP-FPM slowlog file safely."""
+    if not is_valid_php_version(version):
+        return False, "Invalid PHP version."
+    pool_conf = f"/etc/php/{version}/fpm/pool.d/www.conf"
+    _, _, slow_path = _parse_pool_slowlog_conf(pool_conf, version)
+    try:
+        slow_path = _resolve_global_slowlog_path(version, slow_path)
+    except ValueError as exc:
+        return False, str(exc)
+    if not os.path.exists(slow_path):
+        return True, f"Global PHP {version} slow log is already empty."
+    try:
+        with open(slow_path, "w", encoding="utf-8"):
+            pass
+        return True, f"Cleared global PHP {version} slow log."
+    except OSError as exc:
+        return False, f"Failed to clear slow log: {exc}"
+

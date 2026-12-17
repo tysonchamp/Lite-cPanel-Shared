@@ -68,6 +68,11 @@
             <i class="fas fa-globe me-2"></i>Domain PHP Versions
         </button>
     </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link fw-bold {% if active_tab == 'slowlog' %}active{% endif %}" id="slowlog-tab" data-bs-toggle="tab" data-bs-target="#tab-slowlog" type="button" role="tab">
+            <i class="fas fa-stopwatch me-2 text-warning"></i>PHP-FPM Slow Log
+        </button>
+    </li>
     {% if is_admin %}
     <li class="nav-item" role="presentation">
         <button class="nav-link fw-bold {% if active_tab == 'versions' %}active{% endif %}" id="versions-tab" data-bs-toggle="tab" data-bs-target="#tab-versions" type="button" role="tab">
@@ -577,6 +582,366 @@
         </div>
     </div>
     {% endif %}
+
+    <!-- Tab: PHP-FPM Slow Log (Users & Admin) -->
+    <div class="tab-pane fade {% if active_tab == 'slowlog' %}show active{% endif %}" id="tab-slowlog" role="tabpanel">
+        {% if is_admin %}
+        <!-- Admin: Per-User Isolated Slow Logs -->
+        <div class="card shadow-sm border-0 mb-4">
+            <div class="card-header bg-white border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <h5 class="mb-0"><i class="fas fa-users-cog me-2 text-primary"></i>Per-User Isolated PHP-FPM Slow Logs</h5>
+                {% if slowlog_users %}
+                <form method="GET" action="{{ url_for('php.php_manager') }}" class="d-flex align-items-center gap-2 mb-0">
+                    <input type="hidden" name="tab" value="slowlog">
+                    <label class="small text-muted fw-semibold mb-0">Account:</label>
+                    <select name="slow_user" class="form-select form-select-sm" onchange="this.form.submit()">
+                        {% for u in slowlog_users %}
+                        <option value="{{ u.username }}" {% if u.username == selected_slow_user %}selected{% endif %}>
+                            {{ u.username }}{% if not u.isolated %} (Not Isolated){% endif %}
+                        </option>
+                        {% endfor %}
+                    </select>
+                </form>
+                {% endif %}
+            </div>
+            <div class="card-body">
+                {% if not slowlog_users %}
+                <p class="text-muted small mb-0">No shared hosting accounts exist yet.</p>
+                {% else %}
+                {% if selected_slow_user %}
+                <div class="border rounded p-3 mb-4 bg-light bg-opacity-50">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                        <div>
+                            <h6 class="mb-0 fw-bold">
+                                Slow Log Settings for <code>{{ selected_slow_user }}</code>
+                                {% if current_user_isolated %}
+                                    <span class="badge bg-success ms-1">Isolated Pool</span>
+                                {% else %}
+                                    <span class="badge bg-secondary ms-1">Shared Global Pool</span>
+                                {% endif %}
+                            </h6>
+                            <small class="text-muted">Logs slow PHP requests directly into <code>/home/{{ selected_slow_user }}/tmp/php&lt;ver&gt;-fpm-slow.log</code>.</small>
+                        </div>
+                    </div>
+                    {% if current_user_isolated %}
+                    <form method="POST" action="{{ url_for('php.php_manager') }}" class="row g-3 align-items-end">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <input type="hidden" name="action" value="save_user_slowlog">
+                        <input type="hidden" name="target_user" value="{{ selected_slow_user }}">
+                        <div class="col-md-4">
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" id="adminUserSlowEnabled" name="slowlog_enabled" value="1" {% if selected_slow_cfg.enabled %}checked{% endif %}>
+                                <label class="form-check-label fw-semibold" for="adminUserSlowEnabled">Enable Slow Log</label>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-bold mb-1">Slow Request Threshold (seconds)</label>
+                            <select name="timeout_seconds" class="form-select form-select-sm">
+                                {% for sec in [1, 2, 3, 5, 10, 15, 30, 60] %}
+                                <option value="{{ sec }}" {% if selected_slow_cfg.timeout_seconds == sec %}selected{% endif %}>{{ sec }}s</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <button type="submit" class="btn btn-sm btn-primary w-100">
+                                <i class="fas fa-save me-1"></i> Save &amp; Restart User FPM
+                            </button>
+                        </div>
+                    </form>
+
+                    {% if selected_slow_files %}
+                    <div class="table-responsive mt-3">
+                        <table class="table table-sm table-bordered bg-white align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>PHP Version</th>
+                                    <th>Log File</th>
+                                    <th>Service</th>
+                                    <th>Size</th>
+                                    <th class="text-end">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for lf in selected_slow_files %}
+                                <tr>
+                                    <td class="fw-bold">PHP {{ lf.version }}</td>
+                                    <td class="font-monospace small">{{ lf.path }}</td>
+                                    <td>
+                                        <span class="badge {% if lf.service_active %}bg-success{% else %}bg-secondary{% endif %}">
+                                            {{ 'Active' if lf.service_active else 'Inactive' }}
+                                        </span>
+                                    </td>
+                                    <td class="small">{{ lf.size_kb }} KB</td>
+                                    <td class="text-end">
+                                        <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2"
+                                                onclick="openSlowlogViewer('user', '{{ lf.version }}', '{{ selected_slow_user }}')">
+                                            <i class="fas fa-eye me-1"></i>View
+                                        </button>
+                                        <form method="POST" action="{{ url_for('php.php_manager') }}" class="d-inline" onsubmit="return confirm('Clear PHP {{ lf.version }} slow log for {{ selected_slow_user }}?')">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                            <input type="hidden" name="action" value="clear_user_slowlog">
+                                            <input type="hidden" name="target_user" value="{{ selected_slow_user }}">
+                                            <input type="hidden" name="version" value="{{ lf.version }}">
+                                            <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2">Clear</button>
+                                        </form>
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    {% endif %}
+                    {% else %}
+                    <div class="alert alert-warning small mb-0">
+                        Account <strong>{{ selected_slow_user }}</strong> is not isolated yet. Enable isolation in <a href="{{ url_for('admin.admin_isolation') }}">User Isolation</a> for per-user slow logs, or manage the global pool below.
+                    </div>
+                    {% endif %}
+                </div>
+                {% endif %}
+
+                <h6 class="small text-uppercase text-muted fw-bold mb-2">All Accounts Overview</h6>
+                <div class="table-responsive">
+                    <table class="table table-hover table-sm align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Account</th>
+                                <th>Isolation</th>
+                                <th>Slow Log</th>
+                                <th>Log Size</th>
+                                <th class="text-end">Quick Toggle / Manage</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for u in slowlog_users %}
+                            <tr>
+                                <td class="fw-bold">{{ u.username }}</td>
+                                <td>
+                                    {% if u.isolated %}
+                                        <span class="badge bg-info text-dark">Isolated</span>
+                                    {% else %}
+                                        <span class="badge bg-secondary">Global Pool</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if not u.isolated %}
+                                        <span class="text-muted small">N/A (Global)</span>
+                                    {% elif u.enabled %}
+                                        <span class="badge bg-success">Enabled ({{ u.timeout_seconds }}s)</span>
+                                    {% else %}
+                                        <span class="badge bg-light text-dark border">Disabled</span>
+                                    {% endif %}
+                                </td>
+                                <td class="small">{{ u.total_size_kb }} KB</td>
+                                <td class="text-end">
+                                    {% if u.isolated %}
+                                    <form method="POST" action="{{ url_for('php.php_manager') }}" class="d-inline">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                        <input type="hidden" name="action" value="save_user_slowlog">
+                                        <input type="hidden" name="target_user" value="{{ u.username }}">
+                                        <input type="hidden" name="timeout_seconds" value="{{ u.timeout_seconds }}">
+                                        <input type="hidden" name="slowlog_enabled" value="{{ '0' if u.enabled else '1' }}">
+                                        <button type="submit" class="btn btn-sm py-0 px-2 {% if u.enabled %}btn-outline-warning{% else %}btn-outline-success{% endif %}">
+                                            {{ 'Disable' if u.enabled else 'Enable' }}
+                                        </button>
+                                    </form>
+                                    {% endif %}
+                                    <a href="{{ url_for('php.php_manager', tab='slowlog', slow_user=u.username) }}" class="btn btn-sm btn-outline-primary py-0 px-2">
+                                        Manage
+                                    </a>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+
+        <!-- Admin: Global PHP-FPM Pools (www.conf) -->
+        <div class="card shadow-sm border-0">
+            <div class="card-header bg-white border-bottom">
+                <h5 class="mb-0"><i class="fas fa-server me-2 text-secondary"></i>Global PHP-FPM Pools (<code>www.conf</code>)</h5>
+            </div>
+            <div class="card-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th class="ps-4">PHP Version</th>
+                                <th>Log Path</th>
+                                <th>Status</th>
+                                <th>Threshold</th>
+                                <th>Size</th>
+                                <th class="text-end pe-4">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for gp in global_slowlog_pools %}
+                            <tr>
+                                <td class="ps-4 fw-bold">PHP {{ gp.version }}</td>
+                                <td class="font-monospace small">{{ gp.slowlog_path }}</td>
+                                <td>
+                                    <span class="badge {% if gp.enabled %}bg-success{% else %}bg-secondary{% endif %}">
+                                        {{ 'Enabled' if gp.enabled else 'Disabled' }}
+                                    </span>
+                                </td>
+                                <td>
+                                    <form method="POST" action="{{ url_for('php.php_manager') }}" class="d-flex align-items-center gap-2 mb-0">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                        <input type="hidden" name="action" value="save_global_slowlog">
+                                        <input type="hidden" name="version" value="{{ gp.version }}">
+                                        <div class="form-check form-switch mb-0">
+                                            <input class="form-check-input" type="checkbox" name="slowlog_enabled" value="1" {% if gp.enabled %}checked{% endif %} title="Enable / Disable">
+                                        </div>
+                                        <select name="timeout_seconds" class="form-select form-select-sm" style="width: 80px;">
+                                            {% for sec in [1, 2, 3, 5, 10, 15, 30, 60] %}
+                                            <option value="{{ sec }}" {% if gp.timeout_seconds == sec %}selected{% endif %}>{{ sec }}s</option>
+                                            {% endfor %}
+                                        </select>
+                                        <button type="submit" class="btn btn-sm btn-primary py-0 px-2">Save</button>
+                                    </form>
+                                </td>
+                                <td class="small">{{ gp.size_kb }} KB</td>
+                                <td class="text-end pe-4">
+                                    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2"
+                                            onclick="openSlowlogViewer('global', '{{ gp.version }}', '')">
+                                        <i class="fas fa-eye me-1"></i>View
+                                    </button>
+                                    <form method="POST" action="{{ url_for('php.php_manager') }}" class="d-inline" onsubmit="return confirm('Clear global PHP {{ gp.version }} slow log?')">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                        <input type="hidden" name="action" value="clear_global_slowlog">
+                                        <input type="hidden" name="version" value="{{ gp.version }}">
+                                        <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2">Clear</button>
+                                    </form>
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="6" class="text-center py-4 text-muted small">No global PHP-FPM pools detected.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        {% else %}
+        <!-- Shared User View: Own Isolated PHP-FPM Slow Log -->
+        <div class="card shadow-sm border-0">
+            <div class="card-header bg-white border-bottom d-flex justify-content-between align-items-center">
+                <h5 class="mb-0"><i class="fas fa-stopwatch me-2 text-warning"></i>My PHP-FPM Slow Log</h5>
+                <span class="badge {% if selected_slow_cfg.enabled %}bg-success{% else %}bg-secondary{% endif %}">
+                    {{ 'Enabled (' ~ selected_slow_cfg.timeout_seconds ~ 's)' if selected_slow_cfg.enabled else 'Disabled' }}
+                </span>
+            </div>
+            <div class="card-body">
+                {% if not current_user_isolated %}
+                <div class="alert alert-info mb-0">
+                    <i class="fas fa-info-circle me-2"></i>
+                    Your account currently uses the shared server-wide PHP-FPM pool. Per-user slow logging requires <strong>Isolated PHP-FPM</strong> to be enabled on your account by the server administrator.
+                </div>
+                {% else %}
+                <p class="small text-muted mb-3">
+                    Capture stack traces for PHP scripts in your account that take longer than the configured threshold. Logs are saved privately inside <code>/home/{{ selected_slow_user }}/tmp/</code>.
+                </p>
+                <form method="POST" action="{{ url_for('php.php_manager') }}" class="row g-3 align-items-end mb-4 p-3 rounded border bg-light bg-opacity-50">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="action" value="save_user_slowlog">
+                    <div class="col-md-4">
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" id="userSlowEnabled" name="slowlog_enabled" value="1" {% if selected_slow_cfg.enabled %}checked{% endif %}>
+                            <label class="form-check-label fw-bold" for="userSlowEnabled">Enable PHP-FPM Slow Log</label>
+                        </div>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-bold mb-1">Slow Request Threshold</label>
+                        <select name="timeout_seconds" class="form-select form-select-sm">
+                            {% for sec in [1, 2, 3, 5, 10, 15, 30, 60] %}
+                            <option value="{{ sec }}" {% if selected_slow_cfg.timeout_seconds == sec %}selected{% endif %}>{{ sec }} second{{ 's' if sec != 1 else '' }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <button type="submit" class="btn btn-primary btn-sm w-100">
+                            <i class="fas fa-save me-1"></i> Save &amp; Apply
+                        </button>
+                    </div>
+                </form>
+
+                <h6 class="small text-uppercase text-muted fw-bold mb-2">Your Slow Log Files</h6>
+                <div class="table-responsive">
+                    <table class="table table-hover table-sm align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>PHP Version</th>
+                                <th>Log File</th>
+                                <th>Pool Service</th>
+                                <th>Size</th>
+                                <th class="text-end">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for lf in selected_slow_files %}
+                            <tr>
+                                <td class="fw-bold">PHP {{ lf.version }}</td>
+                                <td class="font-monospace small">{{ lf.path }}</td>
+                                <td>
+                                    <span class="badge {% if lf.service_active %}bg-success{% else %}bg-secondary{% endif %}">
+                                        {{ 'Active' if lf.service_active else 'Inactive' }}
+                                    </span>
+                                </td>
+                                <td class="small">{{ lf.size_kb }} KB</td>
+                                <td class="text-end">
+                                    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2"
+                                            onclick="openSlowlogViewer('user', '{{ lf.version }}', '')">
+                                        <i class="fas fa-eye me-1"></i>View Log
+                                    </button>
+                                    <form method="POST" action="{{ url_for('php.php_manager') }}" class="d-inline" onsubmit="return confirm('Clear your PHP {{ lf.version }} slow log?')">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                        <input type="hidden" name="action" value="clear_user_slowlog">
+                                        <input type="hidden" name="version" value="{{ lf.version }}">
+                                        <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2">Clear</button>
+                                    </form>
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="5" class="text-center py-3 text-muted small">No isolated PHP-FPM pools detected for your account yet.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Slow Log Viewer Modal (Users & Admin) -->
+<div class="modal fade" id="slowlogViewerModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <div>
+                    <h5 class="modal-title mb-0" id="slowlogModalTitle">PHP-FPM Slow Log</h5>
+                    <small class="text-muted font-monospace" id="slowlogModalPath"></small>
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-primary" onclick="refreshSlowlogViewer()">
+                        <i class="fas fa-sync-alt me-1"></i>Refresh
+                    </button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+            </div>
+            <div class="modal-body bg-dark text-light p-0">
+                <pre id="slowlogModalContent" class="p-3 mb-0 small" style="max-height: 62vh; overflow-y: auto; white-space: pre-wrap; word-break: break-word;">Loading...</pre>
+            </div>
+        </div>
+    </div>
 </div>
 {% endblock %}
 
@@ -595,6 +960,42 @@
         const tabBtn = document.getElementById(tabBtnId);
         if (tabBtn && window.bootstrap) {
             new bootstrap.Tab(tabBtn).show();
+        }
+    }
+
+    let _slowViewArgs = null;
+
+    async function openSlowlogViewer(scope, version, targetUser) {
+        _slowViewArgs = { scope, version, targetUser: targetUser || '' };
+        const label = scope === 'global'
+            ? `Global PHP ${version} Slow Log`
+            : `PHP ${version} Slow Log${targetUser ? ' (' + targetUser + ')' : ''}`;
+        document.getElementById('slowlogModalTitle').textContent = label;
+        document.getElementById('slowlogModalPath').textContent = '';
+        const modal = new bootstrap.Modal(document.getElementById('slowlogViewerModal'));
+        modal.show();
+        await refreshSlowlogViewer();
+    }
+
+    async function refreshSlowlogViewer() {
+        if (!_slowViewArgs) return;
+        const pre = document.getElementById('slowlogModalContent');
+        pre.textContent = 'Loading slow log...';
+        const params = new URLSearchParams({
+            scope: _slowViewArgs.scope,
+            version: _slowViewArgs.version,
+        });
+        if (_slowViewArgs.targetUser) {
+            params.set('target_user', _slowViewArgs.targetUser);
+        }
+        try {
+            const res = await fetch(`/api/php/slowlog?${params.toString()}`);
+            const data = await res.json();
+            document.getElementById('slowlogModalPath').textContent = data.path || '';
+            pre.textContent = data.success ? (data.content || '(Empty)') : (data.message || 'Unable to load slow log.');
+            pre.scrollTop = pre.scrollHeight;
+        } catch (err) {
+            pre.textContent = 'Failed to fetch slow log: ' + err.message;
         }
     }
 
