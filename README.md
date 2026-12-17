@@ -38,6 +38,7 @@ It bundles a full automated LAMP/LEMP stack installer alongside a browser-based 
 ### 🖥️ Dashboard
 - **Modern Control Panel Home & Root Panel** — Categorized tool grid with instant `/` search filtering, clickable feature cards, plan quota/cgroups sidebar for shared users, and a **Root Panel** quick-actions bar on Admin logins
 - Real-time **CPU, RAM, and Disk** usage meters and auto-refreshing top-10 process table (Admin only for global OS process list)
+- **Platform Health & Live Telemetry** *(Admin only)* — CWP-style operational cards for **cPanel Update Status** (with on-demand check), **Automated Backups** (schedule, targets & last backup timestamp), **AutoSSL (Let's Encrypt)** renewal status, live **Network Bandwidth** (RX/TX since boot), live **MySQL / MariaDB** metrics (Connections, Slow queries, Queries/s, Uptime), **Disk Details** mount usage (`df`), and **Disk Usage by User** (`/home/<user>`)
 - **System Services Monitor** (Admin only) — live status badges (Active / Inactive / Failed / Uninstalled) for Apache, Nginx, PHP-FPM, MySQL, MongoDB, Mongo Express, CSF Firewall, ModSecurity, and Lite cPanel itself
 - One-click **Restart** button for each service directly from the dashboard (Admin only)
 - **Scoped Analytics & Visibility** — regular shared users see traffic and resources restricted to their own domains
@@ -52,7 +53,7 @@ It bundles a full automated LAMP/LEMP stack installer alongside a browser-based 
 - **Resource Enforcement** — Automatically tracks and prevents users from exceeding their allocated plan limits
 
 ### 🔐 User Account & Process Isolation *(Admin Managed)*
-- **Kernel & Host Hardening (`/admin/isolation`)** — Configures `/etc/sysctl.d/99-lite-cpanel-hardening.conf` (symlink/hardlink protection, `ptrace_scope=2`, `unprivileged_bpf_disabled=1`, `apparmor_restrict_unprivileged_userns=1`), `/proc` `hidepid=2` (`procview` group), AppArmor MAC profiles (`lite-cpanel-user-php`, `lite-cpanel-user-node`), and shared Node.js runtime exposure outside `/root/.nvm`
+- **Kernel & Host Hardening (`/admin/isolation`)** — Configures `/etc/sysctl.d/99-lite-cpanel-hardening.conf` (symlink/hardlink protection, `ptrace_scope=1` restricted self-trace, `unprivileged_bpf_disabled=1`, `apparmor_restrict_unprivileged_userns=1`), `/proc` `hidepid=2` (`procview` group), AppArmor MAC profiles (`lite-cpanel-user-php` with `ptrace peer=lite-cpanel-user-php`, `lite-cpanel-user-node`), and shared Node.js runtime exposure outside `/root/.nvm`
 - **Sandboxed Per-User Runtimes** — Runs isolated users' PHP-FPM pools, Next.js applications, and cron jobs in dedicated `systemd` units (`User={username}`, `ProtectSystem=strict`, `ProtectHome=tmpfs`, `PrivateTmp=yes`, `PrivateDevices=yes`, `ProtectProc=invisible`, `NoNewPrivileges=yes`, empty `CapabilityBoundingSet=`, `RestrictSUIDSGID=yes`, `Slice=user-{uid}.slice`)
 - **Canary-First Live Server Migration & 1-Click Rollback** — Pre-flight read-only readiness audit, per-user vhost snapshot backups, atomic `apache2ctl configtest` / `nginx -t` cutover, Pure-FTPd UID remapping, sequential bulk migration, optional `auto_isolate_new_users` policy, and instant 1-click **Revert** to legacy configs
 
@@ -77,11 +78,13 @@ It bundles a full automated LAMP/LEMP stack installer alongside a browser-based 
 - **PHP Version Updater** — Built-in APT policy update checker and streaming `--only-upgrade` updater for single PHP versions or all installed versions at once, preserving FPM service states and CLI `update-alternatives`
 - **Extensions & Service Control** — Install PHP extensions (`mysql`, `curl`, `gd`, `mbstring`, `xml`, `zip`, `bcmath`, `intl`, `gmp`, `imagick`, `redis`, `memcached`, `mongodb`, `soap`, `sqlite3`, `pgsql`, `ldap`, `imap`, `opcache`), inspect loaded modules, change the system default PHP version, and start/stop/restart/reload PHP-FPM services
 - **PHP INI Editor** — Safely edit core directives (`memory_limit`, `upload_max_filesize`, `post_max_size`, `max_execution_time`, `max_input_time`, `max_input_vars`, `display_errors`, `date.timezone`) per PHP version and SAPI (`fpm`, `apache2`, `cli`) with validation and automatic service reload
+- **Per-User & Global PHP-FPM Slow Log (`/php?tab=slowlog`)** — Enable/disable PHP-FPM slow request tracing (`1s`–`60s`) per isolated user account (`/home/<user>/tmp/php<ver>-fpm-slow.log`) and on global `www.conf` pools (`/var/log/php<ver>-fpm-slow.log`) for both shared users and Admin, complete with an in-panel slow log viewer and clear action
 
 ### 🗄️ Database Manager
 - Create MySQL/MariaDB databases with a dedicated user and strong password
 - **Full MySQL User Management** — Attach new or existing users (auto-prefixed per shared account) with **Read Only** or **Read & Write** grants, modify permissions, detach from databases, delete users, change passwords, and restrict host access (`localhost`, specific IP, or `%`)
 - **Large Database Import** — Stream `.sql`, `.sql.gz`, `.gz`, or Zip-Slip-validated `.zip` dumps via browser upload (up to 1 GB with XHR progress) or direct **Server / Home File** selection directly into native `mysql`/`mariadb` CLI in a background worker with live status polling
+- **Per-User & Per-Database MySQL Slow Query Logs** — Admin global MariaDB slow query capture (`log_output = FILE` only) with an automated 1-minute incremental splitter (`run_mysql_slowlog_sync.py`) writing per-database logs into `/home/<user>/tmp/mysql-<db>-slow.log` (or `/var/log/lite-cpanel/mysql_slowlogs/` for admin DBs), with per-DB enable/disable toggles, on-demand Sync & View modal, and Clear controls for both shared users and Admin
 - **Safe delete** — automatically removes the associated MySQL user when a database is deleted (or revokes only the specific grants if the user is shared)
 - One-click **phpMyAdmin login** via secure single-sign-on token bridge
 
@@ -347,14 +350,17 @@ Lite-cPanel-Shared/
 │       ├── settings_mgr.py     # Core server config editor & log viewer
 │       ├── cron_mgr.py         # Per-user cron job scheduling
 │       ├── backup_mgr.py       # Automated Backup Manager (Local, FTP, S3)
+│       ├── cicd_mgr.py         # Git CI/CD pipelines, deploy keys & webhook deploys
 │       ├── migration_mgr.py    # Lite cPanel to Lite cPanel SSH & bundle migration engine
 │       ├── run_backup.py       # Scheduled backup runner
+│       ├── run_mysql_slowlog_sync.py # Incremental MariaDB FILE slow log per-DB splitter
 │       ├── terminal_mgr.py     # Web-based root terminal via WebSockets
 │       ├── updater_mgr.py      # Git-based automated panel updater
 │       ├── forms.py            # CSRF-protected generic forms
 │       ├── lib/                # Modular Flask blueprints
 │       │   ├── routes_admin.py
 │       │   ├── routes_auth.py
+│       │   ├── routes_cicd.py
 │       │   ├── routes_dashboard.py
 │       │   ├── routes_databases.py
 │       │   ├── routes_docker.py
@@ -390,6 +396,7 @@ Lite-cPanel-Shared/
 │           ├── wordpress.html
 │           ├── cron.html
 │           ├── backups.html
+│           ├── cicd.html
 │           ├── firewall.html
 │           ├── modsecurity.html
 │           ├── terminal.html
@@ -433,6 +440,8 @@ Please follow [Conventional Commits](https://www.conventionalcommits.org/) for c
 - [x] MongoDB & Mongo Express management
 - [x] File Manager with Ace Code Editor, Copy/Move, Bulk Delete & Permissions/Ownership fixer
 - [x] User Account & Process Isolation (sandboxed PHP-FPM/Next.js/cron, kernel hardening, AppArmor & `cgroups v2`)
+- [x] Lite cPanel to Lite cPanel Data Migration (SSH pull & portable `.tar.gz` bundles)
+- [x] Per-User PHP-FPM & MySQL Slow Query Log Managers with CWP-style Admin Dashboard telemetry
 
 ---
 
