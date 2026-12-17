@@ -19,10 +19,280 @@ DASHBOARD_CACHE = {
     'security_events': [],
     'public_ip': "Unknown",
     'cpu_model': "Unknown",
+    'cpanel_update': None,
+    'user_disk_usage': [],
     'last_ip_update': 0,
     'last_traffic_update': 0,
-    'last_security_update': 0
+    'last_security_update': 0,
+    'last_update_check': 0,
+    'last_user_disk_update': 0,
 }
+
+
+def _format_bytes_human(num_bytes):
+    b = float(num_bytes or 0)
+    for unit in ('B', 'KB', 'MB', 'GB', 'TB'):
+        if b < 1024.0 or unit == 'TB':
+            if unit == 'B':
+                return f"{int(b)} B"
+            return f"{b:.2f} {unit}" if unit in ('GB', 'TB') else f"{b:.1f} {unit}"
+        b /= 1024.0
+    return "0 B"
+
+
+def _format_compact_duration(seconds):
+    sec = int(seconds or 0)
+    if sec >= 86400:
+        return f"{sec / 86400.0:.1f}d"
+    if sec >= 3600:
+        return f"{sec / 3600.0:.1f}h"
+    if sec >= 60:
+        return f"{sec // 60}m"
+    return f"{sec}s"
+
+
+def get_cpanel_update_summary():
+    try:
+        from updater_mgr import get_version_info
+        info = get_version_info()
+        info['checked_at'] = datetime.now().strftime('%Y-%m-%d %H:%M')
+        return info
+    except Exception:
+        return {
+            'local': 'Unknown',
+            'remote': 'Unknown',
+            'update_available': False,
+            'branch': 'main',
+            'default_branch': 'main',
+            'checked_at': datetime.now().strftime('%Y-%m-%d %H:%M'),
+        }
+
+
+def get_backup_summary():
+    summary = {
+        'enabled': False,
+        'schedule': 'Disabled',
+        'targets': [],
+        'last_backup': 'Never',
+    }
+    try:
+        from backup_mgr import BACKUP_LOG_FILE, get_backup_settings, get_local_backups
+        settings = get_backup_settings()
+        sched = (settings.get('schedule') or '').strip()
+        summary['enabled'] = bool(sched)
+        summary['schedule'] = sched or 'Disabled'
+        targets = []
+        if settings.get('local_enabled'):
+            targets.append('Local')
+        if settings.get('ftp_enabled'):
+            targets.append('FTP')
+        if settings.get('s3_enabled'):
+            targets.append('S3')
+        summary['targets'] = targets
+
+        latest_ts = 0.0
+        for b in get_local_backups() or []:
+            fpath = os.path.join('/backup', b.get('name', ''))
+            if os.path.isfile(fpath):
+                latest_ts = max(latest_ts, os.path.getmtime(fpath))
+        if os.path.isfile(BACKUP_LOG_FILE):
+            try:
+                with open(BACKUP_LOG_FILE, 'r', encoding='utf-8', errors='replace') as f:
+                    for line in f.readlines()[-200:]:
+                        if 'completed' in line.lower() or 'backup finished' in line.lower() or 'uploading' in line.lower():
+                            m = re.match(r'^\[(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})\]', line)
+                            if m:
+                                try:
+                                    dt = datetime.strptime(m.group(1), '%Y-%m-%d %H:%M:%S')
+                                    latest_ts = max(latest_ts, dt.timestamp())
+                                except ValueError:
+                                    pass
+            except OSError:
+                pass
+        if latest_ts > 0:
+            summary['last_backup'] = datetime.fromtimestamp(latest_ts).strftime('%Y-%m-%d %H:%M:%S')
+    except Exception:
+        pass
+    return summary
+
+
+def get_autossl_summary():
+    try:
+        from cron_mgr import get_raw_crontab
+        for line in get_raw_crontab():
+            s = line.strip()
+            if s and not s.startswith('#') and 'certbot' in s and 'renew' in s:
+                return {'enabled': True, 'method': 'Root Crontab', 'detail': s}
+    except Exception:
+        pass
+
+    if os.path.isfile('/etc/cron.d/certbot'):
+        try:
+            with open('/etc/cron.d/certbot', 'r', encoding='utf-8', errors='replace') as f:
+                for line in f:
+                    s = line.strip()
+                    if s and not s.startswith('#') and 'certbot' in s:
+                        return {'enabled': True, 'method': '/etc/cron.d/certbot', 'detail': 'Scheduled'}
+        except OSError:
+            pass
+
+    for unit in ('snap.certbot.renew.timer', 'certbot.timer'):
+        try:
+            res = subprocess.run(['systemctl', 'is-active', unit], capture_output=True, text=True, timeout=2)
+            if res.returncode == 0 and res.stdout.strip() == 'active':
+                return {'enabled': True, 'method': f'Systemd ({unit})', 'detail': 'Active'}
+        except Exception:
+            pass
+
+    return {'enabled': False, 'method': 'Not configured', 'detail': 'Disabled'}
+
+
+def get_network_bandwidth_info():
+    """Return active primary NIC name, RX bytes, TX bytes, and formatted values."""
+    nic_name = None
+    try:
+        res = subprocess.run(['ip', '-4', 'route', 'show', 'default'], capture_output=True, text=True, timeout=2)
+        if res.returncode == 0:
+            m = re.search(r'\bdev\s+(\S+)', res.stdout)
+            if m:
+                nic_name = m.group(1)
+    except Exception:
+        pass
+
+    per_nic = psutil.net_io_counters(pernic=True) or {}
+    if not nic_name or nic_name not in per_nic:
+        candidates = [(k, v) for k, v in per_nic.items() if k != 'lo' and not k.startswith(('veth', 'br-', 'docker'))]
+        if not candidates:
+            candidates = [(k, v) for k, v in per_nic.items() if k != 'lo']
+        if candidates:
+            candidates.sort(key=lambda kv: kv[1].bytes_recv + kv[1].bytes_sent, reverse=True)
+            nic_name = candidates[0][0]
+
+    if nic_name and nic_name in per_nic:
+        c = per_nic[nic_name]
+        return {
+            'interface': nic_name,
+            'rx_bytes': c.bytes_recv,
+            'tx_bytes': c.bytes_sent,
+            'rx_human': _format_bytes_human(c.bytes_recv),
+            'tx_human': _format_bytes_human(c.bytes_sent),
+        }
+    return {
+        'interface': 'N/A',
+        'rx_bytes': 0,
+        'tx_bytes': 0,
+        'rx_human': '0 B',
+        'tx_human': '0 B',
+    }
+
+
+def get_mysql_server_info():
+    """Return live MySQL/MariaDB server metrics (connections, slow queries, QPS, uptime)."""
+    info = {
+        'online': False,
+        'connections': 0,
+        'max_connections': 0,
+        'slow_queries': 0,
+        'queries_per_sec': 0.0,
+        'uptime_human': '0s',
+    }
+    try:
+        from database_mgr import get_mysql_connection
+        conn = get_mysql_connection()
+        if not conn:
+            return info
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SHOW GLOBAL STATUS WHERE Variable_name IN "
+                    "('Threads_connected', 'Slow_queries', 'Queries', 'Uptime')"
+                )
+                status_map = {r['Variable_name']: r['Value'] for r in cur.fetchall()}
+                cur.execute("SHOW GLOBAL VARIABLES LIKE 'max_connections'")
+                max_row = cur.fetchone()
+            uptime_sec = int(status_map.get('Uptime', 0) or 0)
+            queries = int(status_map.get('Queries', 0) or 0)
+            info['online'] = True
+            info['connections'] = int(status_map.get('Threads_connected', 0) or 0)
+            info['max_connections'] = int(max_row['Value']) if max_row and max_row.get('Value') else 0
+            info['slow_queries'] = int(status_map.get('Slow_queries', 0) or 0)
+            info['queries_per_sec'] = round(queries / uptime_sec, 3) if uptime_sec > 0 else 0.0
+            info['uptime_human'] = _format_compact_duration(uptime_sec)
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    return info
+
+
+def get_disk_partitions_info():
+    """Return filesystem mount usage rows similar to `df -h` (excluding squashfs snap loops)."""
+    rows = []
+    try:
+        res = subprocess.run(['df', '-B1', '-T', '-P'], capture_output=True, text=True, timeout=3)
+        if res.returncode == 0:
+            for line in res.stdout.splitlines()[1:]:
+                parts = line.split()
+                if len(parts) < 7:
+                    continue
+                fs, fstype, total_b, used_b, avail_b, pct_str, mount = parts[0], parts[1], parts[2], parts[3], parts[4], parts[5], parts[6]
+                if fstype == 'squashfs' or mount.startswith('/snap/'):
+                    continue
+                try:
+                    total_i = int(total_b)
+                    used_i = int(used_b)
+                    avail_i = int(avail_b)
+                    pct_i = int(pct_str.rstrip('%')) if pct_str.endswith('%') else (int(round((used_i / total_i) * 100)) if total_i else 0)
+                except ValueError:
+                    continue
+                rows.append({
+                    'filesystem': fs,
+                    'fstype': fstype,
+                    'mount': mount,
+                    'percent': pct_i,
+                    'used_human': _format_bytes_human(used_i),
+                    'free_human': _format_bytes_human(avail_i),
+                    'size_human': _format_bytes_human(total_i),
+                })
+    except Exception:
+        pass
+    return rows
+
+
+def get_user_disk_usage():
+    """Return disk usage per shared hosting user under /home/<username>."""
+    results = []
+    try:
+        from hosting_mgr import get_users
+        import isolation_mgr
+        users = get_users()
+        root_total_b = max(psutil.disk_usage('/').total, 1)
+        for uname, udata in sorted(users.items()):
+            home_dir = f"/home/{uname}"
+            used_bytes = 0
+            if os.path.isdir(home_dir):
+                try:
+                    du = subprocess.run(['du', '-sb', home_dir], capture_output=True, text=True, timeout=3)
+                    if du.returncode == 0 and du.stdout.strip():
+                        used_bytes = int(du.stdout.strip().split()[0])
+                except Exception:
+                    pass
+            results.append({
+                'username': uname,
+                'plan': udata.get('plan') or 'Standard',
+                'main_domain': udata.get('main_domain') or '',
+                'home_dir': home_dir,
+                'used_bytes': used_bytes,
+                'used_human': _format_bytes_human(used_bytes),
+                'percent_of_disk': round((used_bytes / root_total_b) * 100.0, 2),
+                'domains_count': len(udata.get('domains') or []) + len(udata.get('nextjs_apps') or []) + len(udata.get('docker_apps') or []),
+                'databases_count': len(udata.get('databases') or []),
+                'isolated': isolation_mgr.is_user_isolated(uname),
+            })
+        results.sort(key=lambda r: r['used_bytes'], reverse=True)
+    except Exception:
+        pass
+    return results
 
 def get_cpu_model():
     try:
@@ -129,6 +399,14 @@ def dashboard_background_worker():
             if time.time() - DASHBOARD_CACHE['last_security_update'] > 120:
                 DASHBOARD_CACHE['security_events'] = get_dashboard_security()
                 DASHBOARD_CACHE['last_security_update'] = time.time()
+
+            if time.time() - DASHBOARD_CACHE['last_update_check'] > 900:
+                DASHBOARD_CACHE['cpanel_update'] = get_cpanel_update_summary()
+                DASHBOARD_CACHE['last_update_check'] = time.time()
+
+            if time.time() - DASHBOARD_CACHE['last_user_disk_update'] > 60:
+                DASHBOARD_CACHE['user_disk_usage'] = get_user_disk_usage()
+                DASHBOARD_CACHE['last_user_disk_update'] = time.time()
                 
         except Exception as e:
             print(f"Background worker error: {e}")
@@ -274,7 +552,38 @@ def dashboard():
         'last_backup': "Check Backups Page"
     }
 
-    return render_template('dashboard.html', server_info=server_info, stats=stats, traffic_stats=traffic_stats, user_summary=user_summary)
+    admin_overview = None
+    if session.get('role') == 'admin':
+        cpanel_upd = DASHBOARD_CACHE.get('cpanel_update')
+        if cpanel_upd is None:
+            cpanel_upd = get_cpanel_update_summary()
+            DASHBOARD_CACHE['cpanel_update'] = cpanel_upd
+            DASHBOARD_CACHE['last_update_check'] = time.time()
+
+        user_disks = DASHBOARD_CACHE.get('user_disk_usage')
+        if not user_disks and not DASHBOARD_CACHE.get('last_user_disk_update'):
+            user_disks = get_user_disk_usage()
+            DASHBOARD_CACHE['user_disk_usage'] = user_disks
+            DASHBOARD_CACHE['last_user_disk_update'] = time.time()
+
+        admin_overview = {
+            'cpanel_update': cpanel_upd,
+            'backup': get_backup_summary(),
+            'autossl': get_autossl_summary(),
+            'network': get_network_bandwidth_info(),
+            'mysql': get_mysql_server_info(),
+            'disk_partitions': get_disk_partitions_info(),
+            'user_disks': user_disks or [],
+        }
+
+    return render_template(
+        'dashboard.html',
+        server_info=server_info,
+        stats=stats,
+        traffic_stats=traffic_stats,
+        user_summary=user_summary,
+        admin_overview=admin_overview,
+    )
 
 @dashboard_bp.route('/traffic')
 @login_required
@@ -465,13 +774,37 @@ def api_sysinfo():
     mem = psutil.virtual_memory()
     disk = psutil.disk_usage('/')
 
-    return jsonify({
+    payload = {
         'cpu_percent': cpu_percent,
         'ram': {'used': round(mem.used / (1024**3), 2), 'total': round(mem.total / (1024**3), 2), 'percent': mem.percent},
         'disk': {'used': round(disk.used / (1024**3), 2), 'total': round(disk.total / (1024**3), 2), 'percent': disk.percent},
         'load': [round(load1, 2), round(load5, 2), round(load15, 2)],
         'processes': processes
-    })
+    }
+    if session.get('role') == 'admin':
+        payload['network'] = get_network_bandwidth_info()
+        payload['mysql'] = get_mysql_server_info()
+    return jsonify(payload)
+
+
+@dashboard_bp.route('/api/dashboard/refresh-metrics', methods=['POST'])
+@login_required
+def api_dashboard_refresh_metrics():
+    if session.get('role') != 'admin':
+        return jsonify({'success': False, 'message': 'Admin access required.'}), 403
+    target = (request.form.get('target') or (request.json or {}).get('target') or 'all').strip()
+    data = {}
+    if target in ('all', 'update'):
+        upd = get_cpanel_update_summary()
+        DASHBOARD_CACHE['cpanel_update'] = upd
+        DASHBOARD_CACHE['last_update_check'] = time.time()
+        data['cpanel_update'] = upd
+    if target in ('all', 'user_disk'):
+        ud = get_user_disk_usage()
+        DASHBOARD_CACHE['user_disk_usage'] = ud
+        DASHBOARD_CACHE['last_user_disk_update'] = time.time()
+        data['user_disks'] = ud
+    return jsonify({'success': True, 'data': data})
 
 @dashboard_bp.route('/api/services')
 @login_required

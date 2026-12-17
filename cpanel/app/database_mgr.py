@@ -1,8 +1,13 @@
+import fcntl
 import gzip
+import json
 import os
+import pwd
+import re
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -10,6 +15,7 @@ import uuid
 import zipfile
 import pymysql
 from hosting_mgr import (
+    _get_conn as _get_hosting_conn,
     can_add_resource,
     add_user_resource,
     remove_user_resource,
@@ -440,6 +446,11 @@ def delete_database(db_name, role='admin', username=None):
         owner = username if (role == 'user' and username) else get_owner_of_resource('databases', db_name)
         if owner:
             remove_user_resource(owner, 'databases', db_name)
+
+        try:
+            _cleanup_db_slowlog_state(db_name, owner=owner)
+        except Exception:
+            pass
 
         msg = "Database deleted successfully."
         if dropped_users:
@@ -977,3 +988,603 @@ def setup_phpmyadmin_signon():
         return True, "Signon features removed."
     except Exception as e:
         return False, f"Error during cleanup: {str(e)}"
+
+
+# ---------------------------------------------------------------------------
+# MySQL / MariaDB Slow Query Log (log_output = FILE) & Per-DB Splitter
+# ---------------------------------------------------------------------------
+
+_BASE_APP_DIR = os.path.dirname(os.path.abspath(__file__))
+if os.geteuid() == 0:
+    MYSQL_SLOWLOG_DATA_DIR = '/var/lib/lite-cpanel'
+    ADMIN_MYSQL_SLOWLOG_DIR = '/var/log/lite-cpanel/mysql_slowlogs'
+else:
+    MYSQL_SLOWLOG_DATA_DIR = os.path.join(_BASE_APP_DIR, 'data')
+    ADMIN_MYSQL_SLOWLOG_DIR = os.path.join(_BASE_APP_DIR, 'data', 'mysql_slowlogs')
+
+MYSQL_DEFAULT_SLOWLOG_FILE = '/var/log/mysql/mariadb-slow.log'
+MYSQL_SLOWLOG_STATE_FILE = os.path.join(MYSQL_SLOWLOG_DATA_DIR, 'mysql_slowlog_state.json')
+MYSQL_SLOWLOG_LOCK_FILE = os.path.join(MYSQL_SLOWLOG_DATA_DIR, 'mysql_slowlog_sync.lock')
+MYSQL_SLOWLOG_CRON_FILE = '/etc/cron.d/lite-cpanel-mysql-slowlog'
+_SAFE_DB_RE = re.compile(r'^[A-Za-z0-9_$-]{1,64}$')
+_SCHEMA_RE = re.compile(r'\bSchema:\s*([A-Za-z0-9_$-]+)')
+_USE_DB_RE = re.compile(r'^\s*USE\s+`?([A-Za-z0-9_$-]+)`?\s*;', re.IGNORECASE)
+_USER_HOST_RE = re.compile(r'^#\s*User@Host:\s*([^\[\s@]+)')
+
+
+def _get_mysql_dropin_cnf_path():
+    if os.path.isdir('/etc/mysql/mariadb.conf.d'):
+        return '/etc/mysql/mariadb.conf.d/99-lite-cpanel-slowlog.cnf'
+    if os.path.isdir('/etc/mysql/conf.d'):
+        return '/etc/mysql/conf.d/99-lite-cpanel-slowlog.cnf'
+    return '/etc/mysql/mariadb.conf.d/99-lite-cpanel-slowlog.cnf'
+
+
+def _ensure_mysql_slowlog_table():
+    conn = _get_hosting_conn()
+    try:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS mysql_slowlog_dbs (
+                db_name TEXT PRIMARY KEY,
+                enabled INTEGER DEFAULT 0,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _resolve_db_slowlog_owner_and_path(db_name, owner=None):
+    """Return (owner_username_or_None, validated_log_path) for a database."""
+    if not db_name or not _SAFE_DB_RE.match(db_name):
+        raise ValueError("Invalid database name.")
+
+    if owner is None:
+        owner = get_owner_of_resource('databases', db_name)
+        if not owner:
+            users_map = get_users()
+            for uname in users_map:
+                if db_name.startswith(f"{uname}_"):
+                    owner = uname
+                    break
+
+    if owner:
+        base_dir = os.path.abspath(f"/home/{owner}/tmp")
+        log_path = os.path.abspath(os.path.join(base_dir, f"mysql-{db_name}-slow.log"))
+    else:
+        base_dir = os.path.abspath(ADMIN_MYSQL_SLOWLOG_DIR)
+        log_path = os.path.abspath(os.path.join(base_dir, f"mysql-{db_name}-slow.log"))
+
+    if os.path.commonpath([base_dir, log_path]) != base_dir:
+        raise ValueError("Invalid slow log path.")
+    if os.path.islink(log_path):
+        raise ValueError("Refusing to access symlinked slow log file.")
+    return owner, log_path
+
+
+def _cleanup_db_slowlog_state(db_name, owner=None):
+    _ensure_mysql_slowlog_table()
+    conn = _get_hosting_conn()
+    try:
+        conn.execute("DELETE FROM mysql_slowlog_dbs WHERE db_name = ?", (db_name,))
+        conn.commit()
+    finally:
+        conn.close()
+    try:
+        _, log_path = _resolve_db_slowlog_owner_and_path(db_name, owner=owner)
+        if os.path.isfile(log_path):
+            os.remove(log_path)
+    except Exception:
+        pass
+
+
+def get_mysql_slowlog_global_status():
+    """Query global MariaDB/MySQL slow_query_log runtime variables (log_output = FILE)."""
+    status = {
+        'online': False,
+        'enabled': False,
+        'slow_query_log_file': MYSQL_DEFAULT_SLOWLOG_FILE,
+        'long_query_time': 2.0,
+        'log_output': 'FILE',
+        'log_queries_not_using_indexes': False,
+        'file_exists': False,
+        'file_size_mb': 0.0,
+        'cron_installed': os.path.isfile(MYSQL_SLOWLOG_CRON_FILE),
+    }
+    conn = get_mysql_connection()
+    if not conn:
+        return status
+    try:
+        status['online'] = True
+        with conn.cursor() as cur:
+            cur.execute(
+                "SHOW GLOBAL VARIABLES WHERE Variable_name IN "
+                "('slow_query_log', 'slow_query_log_file', 'long_query_time', 'log_output', 'log_queries_not_using_indexes')"
+            )
+            vars_map = {r['Variable_name']: r['Value'] for r in cur.fetchall()}
+        status['enabled'] = str(vars_map.get('slow_query_log', 'OFF')).upper() in ('ON', '1')
+        log_file = vars_map.get('slow_query_log_file') or MYSQL_DEFAULT_SLOWLOG_FILE
+        status['slow_query_log_file'] = log_file
+        try:
+            status['long_query_time'] = round(float(vars_map.get('long_query_time', 2.0)), 2)
+        except (TypeError, ValueError):
+            status['long_query_time'] = 2.0
+        status['log_output'] = vars_map.get('log_output') or 'FILE'
+        status['log_queries_not_using_indexes'] = str(
+            vars_map.get('log_queries_not_using_indexes', 'OFF')
+        ).upper() in ('ON', '1')
+
+        if log_file and os.path.isfile(log_file):
+            status['file_exists'] = True
+            status['file_size_mb'] = round(os.path.getsize(log_file) / (1024.0 * 1024.0), 2)
+        return status
+    except Exception:
+        return status
+    finally:
+        conn.close()
+
+
+def _ensure_slowlog_cron(enabled):
+    """Install or remove the 1-minute cron job that splits global slow log entries per database."""
+    if os.geteuid() != 0:
+        return
+    if not enabled:
+        if os.path.exists(MYSQL_SLOWLOG_CRON_FILE):
+            try:
+                os.remove(MYSQL_SLOWLOG_CRON_FILE)
+            except OSError:
+                pass
+        return
+
+    sync_script = os.path.join(_BASE_APP_DIR, 'run_mysql_slowlog_sync.py')
+    py_bin = sys.executable or '/usr/bin/python3'
+    content = (
+        "# Managed by Lite-cPanel MySQL Slow Query Log Splitter\n"
+        "SHELL=/bin/bash\n"
+        "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+        f"* * * * * root {py_bin} {sync_script} >/dev/null 2>&1\n"
+    )
+    os.makedirs(os.path.dirname(MYSQL_SLOWLOG_CRON_FILE), exist_ok=True)
+    with open(MYSQL_SLOWLOG_CRON_FILE, 'w', encoding='utf-8') as f:
+        f.write(content)
+    os.chmod(MYSQL_SLOWLOG_CRON_FILE, 0o644)
+
+
+def set_mysql_slowlog_global(enabled, long_query_time=2.0, log_queries_not_using_indexes=False):
+    """Enable/disable global MariaDB slow_query_log with log_output=FILE and persist drop-in cnf."""
+    try:
+        lqt = float(long_query_time)
+    except (TypeError, ValueError):
+        return False, "Long query time must be a valid number of seconds (0.1 - 600)."
+    if lqt < 0.1 or lqt > 600.0:
+        return False, "Long query time must be between 0.1 and 600 seconds."
+
+    conn = get_mysql_connection()
+    if not conn:
+        return False, "Could not connect to MySQL/MariaDB server."
+
+    log_file = MYSQL_DEFAULT_SLOWLOG_FILE
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SHOW GLOBAL VARIABLES LIKE 'slow_query_log_file'")
+            row = cur.fetchone()
+            if row and row.get('Value'):
+                cand = row['Value'].strip()
+                if cand.startswith('/var/log/'):
+                    log_file = cand
+
+        # Ensure slow log directory and file are owned by mysql so mysqld can write
+        log_dir = os.path.dirname(log_file)
+        os.makedirs(log_dir, mode=0o750, exist_ok=True)
+        if not os.path.exists(log_file):
+            with open(log_file, 'a', encoding='utf-8'):
+                pass
+        if os.geteuid() == 0:
+            try:
+                mpw = pwd.getpwnam('mysql')
+                os.chown(log_file, mpw.pw_uid, mpw.pw_gid)
+                os.chmod(log_file, 0o640)
+            except KeyError:
+                pass
+
+        with conn.cursor() as cur:
+            cur.execute("SET GLOBAL log_output = 'FILE'")
+            cur.execute("SET GLOBAL slow_query_log_file = %s", (log_file,))
+            cur.execute("SET GLOBAL long_query_time = %s", (lqt,))
+            cur.execute(
+                "SET GLOBAL log_queries_not_using_indexes = %s",
+                (1 if log_queries_not_using_indexes else 0,),
+            )
+            cur.execute("SET GLOBAL slow_query_log = %s", (1 if enabled else 0,))
+        conn.commit()
+    except pymysql.MySQLError as exc:
+        return False, f"Failed to update MySQL global slow log settings: {exc}"
+    finally:
+        conn.close()
+
+    # Persist across MariaDB restarts via drop-in config
+    cnf_path = _get_mysql_dropin_cnf_path()
+    try:
+        os.makedirs(os.path.dirname(cnf_path), exist_ok=True)
+        cnf_lines = [
+            "# Managed by Lite-cPanel MySQL Slow Query Log Manager",
+            "[mysqld]",
+            f"slow_query_log = {1 if enabled else 0}",
+            f"slow_query_log_file = {log_file}",
+            f"long_query_time = {lqt}",
+            "log_output = FILE",
+            f"log_queries_not_using_indexes = {1 if log_queries_not_using_indexes else 0}",
+        ]
+        with open(cnf_path, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(cnf_lines) + '\n')
+        os.chmod(cnf_path, 0o644)
+    except OSError as exc:
+        return False, f"Updated runtime MySQL settings, but failed saving {cnf_path}: {exc}"
+
+    _ensure_slowlog_cron(bool(enabled))
+    state = f"enabled (log_output=FILE, threshold={lqt}s)" if enabled else "disabled"
+    return True, f"Global MySQL slow query log {state}."
+
+
+def _build_db_owner_and_user_maps():
+    """Return (db_to_owner, mysql_user_to_dbs) maps for routing slow log entries."""
+    db_to_owner = {}
+    users_map = get_users()
+    for uname, udata in users_map.items():
+        for db in udata.get('databases', []) or []:
+            db_to_owner[db] = uname
+
+    all_dbs = get_databases()
+    for db in all_dbs:
+        if db not in db_to_owner:
+            for uname in users_map:
+                if db.startswith(f"{uname}_"):
+                    db_to_owner[db] = uname
+                    break
+            else:
+                db_to_owner[db] = None
+
+    user_to_dbs = {}
+    conn = get_mysql_connection()
+    if conn:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT DISTINCT User, Db FROM mysql.db")
+                for row in cur.fetchall():
+                    u = (row.get('User') or '').strip()
+                    d = (row.get('Db') or '').strip()
+                    if u and d and not _is_system_user(u) and d in db_to_owner:
+                        user_to_dbs.setdefault(u, set()).add(d)
+        except Exception:
+            pass
+        finally:
+            conn.close()
+
+    return db_to_owner, user_to_dbs
+
+
+def _parse_slowlog_blocks(chunk_text):
+    """Split raw MySQL/MariaDB FILE slow query log chunk into individual entry blocks."""
+    blocks = []
+    cur = []
+    saw_user_in_cur = False
+
+    for line in chunk_text.splitlines(keepends=True):
+        # Skip mysqld startup banner header lines
+        if (
+            line.startswith('/')
+            or line.startswith('Tcp port:')
+            or line.startswith('Time                 Id')
+        ):
+            continue
+
+        if line.startswith('# Time:'):
+            if cur:
+                blocks.append(''.join(cur))
+            cur = [line]
+            saw_user_in_cur = False
+        elif line.startswith('# User@Host:'):
+            if cur and saw_user_in_cur:
+                blocks.append(''.join(cur))
+                cur = [line]
+            else:
+                cur.append(line)
+            saw_user_in_cur = True
+        else:
+            if cur or line.strip():
+                cur.append(line)
+
+    if cur and any(ln.strip() for ln in cur):
+        blocks.append(''.join(cur))
+    return blocks
+
+
+def _detect_block_db(block_text, db_to_owner, user_to_dbs):
+    """Determine the target database name for a single slow log entry block."""
+    schema_m = _SCHEMA_RE.search(block_text)
+    if schema_m:
+        cand = schema_m.group(1)
+        if cand in db_to_owner:
+            return cand
+
+    user_m = None
+    for line in block_text.splitlines():
+        um = _USE_DB_RE.match(line)
+        if um:
+            cand = um.group(1)
+            if cand in db_to_owner:
+                return cand
+        if user_m is None:
+            uh = _USER_HOST_RE.match(line)
+            if uh:
+                user_m = uh.group(1)
+
+    if user_m and user_m in user_to_dbs:
+        dbs = user_to_dbs[user_m]
+        if len(dbs) == 1:
+            return next(iter(dbs))
+    return None
+
+
+def sync_mysql_slow_logs():
+    """Incrementally read new entries from global slow_query_log_file and append to enabled per-DB logs."""
+    _ensure_mysql_slowlog_table()
+    os.makedirs(MYSQL_SLOWLOG_DATA_DIR, mode=0o700, exist_ok=True)
+
+    lock_f = open(MYSQL_SLOWLOG_LOCK_FILE, 'w', encoding='utf-8')
+    try:
+        fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
+        status = get_mysql_slowlog_global_status()
+        global_log_file = status.get('slow_query_log_file') or MYSQL_DEFAULT_SLOWLOG_FILE
+        if not os.path.isfile(global_log_file):
+            return True, 0, "Global slow query log file does not exist yet."
+
+        # Load enabled per-DB slowlog set
+        hconn = _get_hosting_conn()
+        try:
+            enabled_dbs = {
+                r['db_name']
+                for r in hconn.execute("SELECT db_name FROM mysql_slowlog_dbs WHERE enabled = 1").fetchall()
+            }
+        finally:
+            hconn.close()
+
+        state = {'path': global_log_file, 'inode': 0, 'offset': 0}
+        if os.path.isfile(MYSQL_SLOWLOG_STATE_FILE):
+            try:
+                with open(MYSQL_SLOWLOG_STATE_FILE, 'r', encoding='utf-8') as sf:
+                    loaded = json.load(sf)
+                if isinstance(loaded, dict):
+                    state.update(loaded)
+            except Exception:
+                pass
+
+        st = os.stat(global_log_file)
+        if state.get('path') != global_log_file or state.get('inode') != st.st_ino or st.st_size < state.get('offset', 0):
+            offset = 0
+        else:
+            offset = int(state.get('offset', 0))
+
+        if st.st_size <= offset:
+            return True, 0, "No new slow queries."
+
+        with open(global_log_file, 'rb') as lf:
+            lf.seek(offset)
+            raw_bytes = lf.read()
+
+        # Only consume up to the last complete newline so partial lines aren't split mid-write
+        last_nl = raw_bytes.rfind(b'\n')
+        if last_nl == -1:
+            return True, 0, "No complete log lines yet."
+
+        consumable = raw_bytes[: last_nl + 1]
+        new_offset = offset + len(consumable)
+        chunk_text = consumable.decode('utf-8', errors='replace')
+
+        written_count = 0
+        if enabled_dbs:
+            db_to_owner, user_to_dbs = _build_db_owner_and_user_maps()
+            blocks = _parse_slowlog_blocks(chunk_text)
+            per_db_chunks = {}
+            for blk in blocks:
+                target_db = _detect_block_db(blk, db_to_owner, user_to_dbs)
+                if target_db and target_db in enabled_dbs:
+                    per_db_chunks.setdefault(target_db, []).append(blk)
+
+            for db_name, blk_list in per_db_chunks.items():
+                owner = db_to_owner.get(db_name)
+                try:
+                    _, dst_path = _resolve_db_slowlog_owner_and_path(db_name, owner=owner)
+                except ValueError:
+                    continue
+                os.makedirs(os.path.dirname(dst_path), exist_ok=True)
+                with open(dst_path, 'a', encoding='utf-8') as out_f:
+                    for b in blk_list:
+                        out_f.write(b if b.endswith('\n') else b + '\n')
+                        written_count += 1
+                if os.geteuid() == 0:
+                    try:
+                        if owner:
+                            pw = pwd.getpwnam(owner)
+                            os.chown(os.path.dirname(dst_path), pw.pw_uid, pw.pw_gid)
+                            os.chown(dst_path, pw.pw_uid, pw.pw_gid)
+                        os.chmod(dst_path, 0o640)
+                    except (KeyError, OSError):
+                        pass
+
+        with open(MYSQL_SLOWLOG_STATE_FILE, 'w', encoding='utf-8') as sf:
+            json.dump({'path': global_log_file, 'inode': st.st_ino, 'offset': new_offset}, sf)
+        if os.geteuid() == 0:
+            os.chmod(MYSQL_SLOWLOG_STATE_FILE, 0o600)
+
+        return True, written_count, f"Synced {written_count} slow query entry(ies)."
+    finally:
+        fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+        lock_f.close()
+
+
+def clear_global_mysql_slowlog():
+    """Sync remaining entries, truncate the global slow log file, and run FLUSH SLOW LOGS."""
+    sync_mysql_slow_logs()
+    status = get_mysql_slowlog_global_status()
+    log_file = status.get('slow_query_log_file') or MYSQL_DEFAULT_SLOWLOG_FILE
+    if os.path.isfile(log_file):
+        with open(log_file, 'w', encoding='utf-8'):
+            pass
+    if os.path.isfile(MYSQL_SLOWLOG_STATE_FILE):
+        try:
+            st = os.stat(log_file) if os.path.exists(log_file) else None
+            with open(MYSQL_SLOWLOG_STATE_FILE, 'w', encoding='utf-8') as sf:
+                json.dump({'path': log_file, 'inode': st.st_ino if st else 0, 'offset': 0}, sf)
+        except OSError:
+            pass
+    conn = get_mysql_connection()
+    if conn:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("FLUSH SLOW LOGS")
+            conn.commit()
+        except Exception:
+            pass
+        finally:
+            conn.close()
+    return True, f"Cleared global MySQL slow query log ({log_file})."
+
+
+def get_mysql_slowlog_db_list(role='admin', username=None):
+    """Return per-database slow log status and file paths scoped by role/username."""
+    _ensure_mysql_slowlog_table()
+    all_dbs = get_databases()
+    if role == 'user' and username:
+        owned = set(_get_user_owned_databases(username))
+        target_dbs = [d for d in all_dbs if d in owned]
+    else:
+        target_dbs = all_dbs
+
+    hconn = _get_hosting_conn()
+    try:
+        enabled_map = {
+            r['db_name']: bool(r['enabled'])
+            for r in hconn.execute("SELECT db_name, enabled FROM mysql_slowlog_dbs").fetchall()
+        }
+    finally:
+        hconn.close()
+
+    items = []
+    for db in sorted(target_dbs):
+        try:
+            owner, log_path = _resolve_db_slowlog_owner_and_path(db)
+        except ValueError:
+            continue
+        exists = os.path.isfile(log_path)
+        size_kb = round(os.path.getsize(log_path) / 1024.0, 1) if exists else 0.0
+        items.append({
+            'db_name': db,
+            'owner': owner or 'admin',
+            'enabled': enabled_map.get(db, False),
+            'log_path': log_path,
+            'exists': exists,
+            'size_kb': size_kb,
+        })
+    return items
+
+
+def set_db_slowlog_enabled(db_name, enabled, role='admin', username=None):
+    """Enable or disable per-database MySQL slow log routing for db_name."""
+    if not db_name or not _SAFE_DB_RE.match(db_name):
+        return False, "Invalid database name."
+    if role == 'user':
+        if not username or db_name not in _get_user_owned_databases(username):
+            return False, "Access denied: you do not own this database."
+
+    _ensure_mysql_slowlog_table()
+    owner, log_path = _resolve_db_slowlog_owner_and_path(db_name)
+
+    hconn = _get_hosting_conn()
+    try:
+        hconn.execute(
+            """
+            INSERT INTO mysql_slowlog_dbs (db_name, enabled, updated_at)
+            VALUES (?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(db_name) DO UPDATE SET
+                enabled = excluded.enabled,
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (db_name, 1 if enabled else 0),
+        )
+        hconn.commit()
+    finally:
+        hconn.close()
+
+    if enabled:
+        os.makedirs(os.path.dirname(log_path), exist_ok=True)
+        if not os.path.exists(log_path):
+            with open(log_path, 'a', encoding='utf-8'):
+                pass
+        if os.geteuid() == 0:
+            try:
+                if owner:
+                    pw = pwd.getpwnam(owner)
+                    os.chown(os.path.dirname(log_path), pw.pw_uid, pw.pw_gid)
+                    os.chown(log_path, pw.pw_uid, pw.pw_gid)
+                os.chmod(log_path, 0o640)
+            except (KeyError, OSError):
+                pass
+        sync_mysql_slow_logs()
+
+    return True, f"Slow query log {'enabled' if enabled else 'disabled'} for database '{db_name}' ({log_path})."
+
+
+def read_db_slowlog(db_name, role='admin', username=None, max_lines=300):
+    """Sync new global slow entries and return (ok, content, log_path) for db_name."""
+    if not db_name or not _SAFE_DB_RE.match(db_name):
+        return False, "Invalid database name.", ""
+    if role == 'user':
+        if not username or db_name not in _get_user_owned_databases(username):
+            return False, "Access denied: you do not own this database.", ""
+
+    try:
+        sync_mysql_slow_logs()
+    except Exception:
+        pass
+
+    try:
+        _, log_path = _resolve_db_slowlog_owner_and_path(db_name)
+    except ValueError as exc:
+        return False, str(exc), ""
+
+    if not os.path.isfile(log_path):
+        return True, "(Slow query log file does not exist yet — enable logging for this database and run slow queries.)", log_path
+    try:
+        with open(log_path, 'r', encoding='utf-8', errors='replace') as f:
+            lines = f.readlines()
+        content = ''.join(lines[-max_lines:])
+        return True, content or "(Slow query log file is empty — no slow queries recorded for this database yet.)", log_path
+    except OSError as exc:
+        return False, f"Unable to read slow query log: {exc}", log_path
+
+
+def clear_db_slowlog(db_name, role='admin', username=None):
+    """Truncate a per-database MySQL slow query log file safely."""
+    if not db_name or not _SAFE_DB_RE.match(db_name):
+        return False, "Invalid database name."
+    if role == 'user':
+        if not username or db_name not in _get_user_owned_databases(username):
+            return False, "Access denied: you do not own this database."
+
+    try:
+        _, log_path = _resolve_db_slowlog_owner_and_path(db_name)
+    except ValueError as exc:
+        return False, str(exc)
+
+    if not os.path.exists(log_path):
+        return True, f"Slow query log for '{db_name}' is already empty."
+    try:
+        with open(log_path, 'w', encoding='utf-8'):
+            pass
+        return True, f"Cleared MySQL slow query log for '{db_name}'."
+    except OSError as exc:
+        return False, f"Failed to clear slow query log: {exc}"

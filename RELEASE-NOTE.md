@@ -1,5 +1,21 @@
 # Updates:
 
+## 17.12.2026 (Admin Dashboard Telemetry, PHP-FPM & MySQL Slow Log Managers)
+
+- **Enhanced Admin System Dashboard (`routes_dashboard.py`, `dashboard.html`)**:
+  - Added CWP-style operational overview cards on the Root Panel Dashboard: **cPanel Update Status** (local/remote Git commit + on-demand Check button), **Automated Backups** (enabled/disabled, schedule, targets, and last backup timestamp), and **AutoSSL (Let's Encrypt)** renewal status (`Crontab` / `Systemd Timer`).
+  - Added live-updating (3s polling via `/api/sysinfo`) **Network Bandwidth** card (primary NIC RX Download / TX Upload since boot) and **MySQL / MariaDB** telemetry card (`Connections`, `Slow queries`, `Queries / s`, `Uptime`).
+  - Added **Disk Details** filesystem mount usage table (`df` usage bars, Used/Free/Size) and **Disk Usage by User** table (`/home/<user>` usage with background cache + on-demand refresh endpoint `/api/dashboard/refresh-metrics`).
+
+- **Per-User & Per-Database MySQL Slow Query Log Splitter (`database_mgr.py`, `run_mysql_slowlog_sync.py`, `routes_databases.py`, `databases.html`)**:
+  - Added Admin global MariaDB slow query log configuration (`slow_query_log`, `long_query_time`, `log_queries_not_using_indexes`, strictly `log_output = FILE`) persisted via `/etc/mysql/mariadb.conf.d/99-lite-cpanel-slowlog.cnf` alongside a 1-minute `/etc/cron.d/lite-cpanel-mysql-slowlog` splitter runner.
+  - Added an incremental inode/offset-tracked slow query parser (`sync_mysql_slow_logs`) that routes entries by `Schema:` / `USE <db>` / single-DB `User@Host` into separate per-database files (`/home/<username>/tmp/mysql-<db>-slow.log` owned `<username>:<username>`, `0o640`, or `/var/log/lite-cpanel/mysql_slowlogs/` for admin DBs), with per-DB Enable/Disable toggles, on-demand Sync & View modal (`/api/databases/slowlog`), and Clear controls for both shared users and Admin.
+
+- **Per-User & Global PHP-FPM Slow Log Manager (`isolation_mgr.py`, `php_mgr.py`, `routes_php.py`, `php.html`, `dashboard.html`)**:
+  - Added a **PHP-FPM Slow Log** tab (`/php?tab=slowlog`) accessible to both **shared users** (for their own isolated PHP-FPM pools) and **Admin** (for any user's isolated pool as well as global `www.conf` pools).
+  - Persists per-user slow log state and threshold (`1s`–`60s`) in SQLite `php_slowlog_settings`, writes `slowlog = /home/<user>/tmp/php<ver>-fpm-slow.log` and `request_slowlog_timeout` into isolated pool configs (`/etc/lite-cpanel/php-fpm/<ver>/<user>.conf`), gracefully skips any stale uninstalled PHP-FPM versions with a warning while marking them `Not Installed`, sets `kernel.yama.ptrace_scope = 1` and `ptrace peer=lite-cpanel-user-php,` in AppArmor so isolated FPM masters can trace their own worker processes, and provides an in-panel slow log viewer and clear action.
+
+
 ## 16.12.2026 (Remote Curl Bootstrapper, Lite-cPanel Data Migration Tool, Git CI/CD Pipeline, Backup & Restore Upgrade, MySQL User Management & Large DB Import)
 
 - **Lite cPanel to Lite cPanel Data Migration Tool (`migration_mgr.py`, `routes_migration.py`, `admin_migration.html`, `base.html`, `dashboard.html`, `cpanel.py`, `install_cpanel.sh`)**:

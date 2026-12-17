@@ -1,6 +1,8 @@
 import json
 from flask import Blueprint, render_template, request, redirect, url_for, session, flash, Response, stream_with_context, jsonify
 from auth import login_required
+from hosting_mgr import get_users
+import isolation_mgr
 from security_mgr import validate_input
 from php_mgr import (
     SUPPORTED_PHP_VERSIONS,
@@ -24,6 +26,10 @@ from php_mgr import (
     get_php_updates_status,
     check_php_updates,
     update_php_generator,
+    get_global_slowlog_pools,
+    set_global_slowlog,
+    read_global_slowlog,
+    clear_global_slowlog,
 )
 
 php_bp = Blueprint('php', __name__)
@@ -183,6 +189,45 @@ def php_manager():
             flash(msg, 'success' if ok else 'danger')
             return redirect(url_for('php.php_manager', tab='ini', ini_ver=version, ini_sapi=sapi))
 
+        elif action == 'save_user_slowlog':
+            target_user = request.form.get('target_user', '').strip() if is_admin else username
+            enabled = request.form.get('slowlog_enabled') == '1'
+            timeout_sec = request.form.get('timeout_seconds', '2').strip()
+            ok, msg = isolation_mgr.set_user_php_slowlog(target_user, enabled, timeout_sec)
+            flash(msg, 'success' if ok else 'danger')
+            if is_admin:
+                return redirect(url_for('php.php_manager', tab='slowlog', slow_user=target_user))
+            return redirect(url_for('php.php_manager', tab='slowlog'))
+
+        elif action == 'clear_user_slowlog':
+            target_user = request.form.get('target_user', '').strip() if is_admin else username
+            version = request.form.get('version', '').strip()
+            ok, msg = isolation_mgr.clear_user_slowlog(target_user, version)
+            flash(msg, 'success' if ok else 'danger')
+            if is_admin:
+                return redirect(url_for('php.php_manager', tab='slowlog', slow_user=target_user))
+            return redirect(url_for('php.php_manager', tab='slowlog'))
+
+        elif action == 'save_global_slowlog':
+            if not is_admin:
+                flash("Access denied. Only the root user can manage global PHP-FPM slow logs.", "danger")
+                return redirect(url_for('php.php_manager', tab='slowlog'))
+            version = request.form.get('version', '').strip()
+            enabled = request.form.get('slowlog_enabled') == '1'
+            timeout_sec = request.form.get('timeout_seconds', '2').strip()
+            ok, msg = set_global_slowlog(version, enabled, timeout_sec)
+            flash(msg, 'success' if ok else 'danger')
+            return redirect(url_for('php.php_manager', tab='slowlog'))
+
+        elif action == 'clear_global_slowlog':
+            if not is_admin:
+                flash("Access denied. Only the root user can clear global PHP-FPM slow logs.", "danger")
+                return redirect(url_for('php.php_manager', tab='slowlog'))
+            version = request.form.get('version', '').strip()
+            ok, msg = clear_global_slowlog(version)
+            flash(msg, 'success' if ok else 'danger')
+            return redirect(url_for('php.php_manager', tab='slowlog'))
+
         return redirect(url_for('php.php_manager'))
 
     installed_versions = get_installed_php_versions()
@@ -196,8 +241,51 @@ def php_manager():
     total_updates_available = sum(1 for u in php_updates.values() if u.get('has_update'))
 
     active_tab = request.args.get('tab', 'domains')
-    if not is_admin or active_tab not in ('domains', 'versions', 'ini'):
+    allowed_tabs = ('domains', 'slowlog', 'versions', 'ini') if is_admin else ('domains', 'slowlog')
+    if active_tab not in allowed_tabs:
         active_tab = 'domains'
+
+    # Build slowlog state for current user or all users (admin)
+    slowlog_users = []
+    selected_slow_user = ''
+    selected_slow_cfg = {'enabled': False, 'timeout_seconds': 2}
+    selected_slow_files = []
+    current_user_isolated = False
+    global_slowlog_pools = []
+
+    if is_admin:
+        all_users = get_users()
+        for uname in sorted(all_users.keys()):
+            is_iso = isolation_mgr.is_user_isolated(uname)
+            ucfg = isolation_mgr.get_user_php_slowlog_settings(uname)
+            ufiles = isolation_mgr.list_user_slowlog_files(uname) if is_iso else []
+            slowlog_users.append({
+                'username': uname,
+                'isolated': is_iso,
+                'enabled': ucfg['enabled'],
+                'timeout_seconds': ucfg['timeout_seconds'],
+                'files': ufiles,
+                'total_size_kb': round(sum(f['size_kb'] for f in ufiles), 1),
+            })
+        req_slow_user = request.args.get('slow_user', '').strip()
+        iso_usernames = [u['username'] for u in slowlog_users if u['isolated']]
+        if req_slow_user in all_users:
+            selected_slow_user = req_slow_user
+        elif iso_usernames:
+            selected_slow_user = iso_usernames[0]
+        elif slowlog_users:
+            selected_slow_user = slowlog_users[0]['username']
+
+        if selected_slow_user:
+            current_user_isolated = isolation_mgr.is_user_isolated(selected_slow_user)
+            selected_slow_cfg = isolation_mgr.get_user_php_slowlog_settings(selected_slow_user)
+            selected_slow_files = isolation_mgr.list_user_slowlog_files(selected_slow_user) if current_user_isolated else []
+        global_slowlog_pools = get_global_slowlog_pools()
+    else:
+        selected_slow_user = username or ''
+        current_user_isolated = isolation_mgr.is_user_isolated(selected_slow_user)
+        selected_slow_cfg = isolation_mgr.get_user_php_slowlog_settings(selected_slow_user)
+        selected_slow_files = isolation_mgr.list_user_slowlog_files(selected_slow_user) if current_user_isolated else []
 
     selected_ini_ver = ''
     selected_ini_sapi = 'fpm'
@@ -245,6 +333,12 @@ def php_manager():
         ini_values=ini_values,
         php_updates=php_updates,
         total_updates_available=total_updates_available,
+        slowlog_users=slowlog_users,
+        selected_slow_user=selected_slow_user,
+        selected_slow_cfg=selected_slow_cfg,
+        selected_slow_files=selected_slow_files,
+        current_user_isolated=current_user_isolated,
+        global_slowlog_pools=global_slowlog_pools,
     )
 
 
@@ -255,3 +349,26 @@ def api_php_extensions(version):
         return jsonify({'error': 'Access denied.'}), 403
     modules = get_php_extensions(version)
     return jsonify({'version': version, 'modules': modules})
+
+
+@php_bp.route('/api/php/slowlog')
+@login_required
+def api_php_slowlog():
+    role = session.get('role')
+    username = session.get('username')
+    is_admin = (role == 'admin')
+
+    scope = request.args.get('scope', 'user').strip()
+    version = request.args.get('version', '').strip()
+
+    if scope == 'global':
+        if not is_admin:
+            return jsonify({'success': False, 'message': 'Access denied.'}), 403
+        ok, content, path = read_global_slowlog(version)
+        return jsonify({'success': ok, 'content': content, 'path': path}), (200 if ok else 400)
+
+    target_user = request.args.get('target_user', '').strip() if is_admin else username
+    if not target_user:
+        return jsonify({'success': False, 'message': 'Target user is required.'}), 400
+    ok, content, path = isolation_mgr.read_user_slowlog(target_user, version)
+    return jsonify({'success': ok, 'content': content, 'path': path}), (200 if ok else 400)

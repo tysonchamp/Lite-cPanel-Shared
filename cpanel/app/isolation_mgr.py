@@ -33,7 +33,7 @@ SYSCTL_SETTINGS = {
     "fs.protected_regular": "2",
     "kernel.kptr_restrict": "2",
     "kernel.dmesg_restrict": "1",
-    "kernel.yama.ptrace_scope": "2",
+    "kernel.yama.ptrace_scope": "1",
     "kernel.unprivileged_bpf_disabled": "1",
     "kernel.perf_event_paranoid": "3",
     "kernel.apparmor_restrict_unprivileged_userns": "1",
@@ -83,6 +83,16 @@ def _ensure_isolation_tables(conn):
             command TEXT NOT NULL,
             unit_base TEXT UNIQUE NOT NULL,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS php_slowlog_settings (
+            username TEXT PRIMARY KEY,
+            enabled INTEGER DEFAULT 0,
+            timeout_seconds INTEGER DEFAULT 2,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
         """
     )
@@ -161,6 +171,242 @@ def set_user_isolation_record(username, isolated, strict_php=False, mode="system
     )
     conn.commit()
     conn.close()
+
+
+def get_user_php_slowlog_settings(username):
+    """Return per-user PHP-FPM slowlog settings from hosting.db."""
+    if not username:
+        return {"enabled": False, "timeout_seconds": 2}
+    conn = _db_conn()
+    row = conn.execute(
+        "SELECT enabled, timeout_seconds FROM php_slowlog_settings WHERE username = ?",
+        (username,),
+    ).fetchone()
+    conn.close()
+    if row:
+        timeout = row["timeout_seconds"] if row["timeout_seconds"] is not None else 2
+        return {
+            "enabled": bool(row["enabled"]),
+            "timeout_seconds": max(1, min(60, int(timeout))),
+        }
+    return {"enabled": False, "timeout_seconds": 2}
+
+
+def _ensure_slowlog_runtime_ready():
+    """Ensure ptrace_scope=1 and AppArmor self-trace rule so isolated FPM masters can log worker slowtraces."""
+    warnings = []
+    try:
+        cur_val = None
+        proc_ptrace = "/proc/sys/kernel/yama/ptrace_scope"
+        if os.path.exists(proc_ptrace):
+            with open(proc_ptrace, "r") as f:
+                cur_val = f.read().strip()
+        if cur_val and cur_val not in ("0", "1"):
+            res = subprocess.run(["sysctl", "-w", "kernel.yama.ptrace_scope=1"], capture_output=True, text=True)
+            if res.returncode != 0:
+                warnings.append(f"Could not set kernel.yama.ptrace_scope=1: {(res.stderr or res.stdout).strip()}")
+        if os.path.exists(SYSCTL_HARDENING_FILE):
+            with open(SYSCTL_HARDENING_FILE, "r") as f:
+                txt = f.read()
+            new_txt = re.sub(r"^kernel\.yama\.ptrace_scope\s*=.*$", "kernel.yama.ptrace_scope = 1", txt, flags=re.M)
+            if new_txt != txt:
+                with open(SYSCTL_HARDENING_FILE, "w") as f:
+                    f.write(new_txt)
+    except Exception as exc:
+        warnings.append(f"ptrace_scope update warning: {exc}")
+
+    aa_php = os.path.join(APPARMOR_DIR, "lite-cpanel-user-php")
+    if os.path.exists(aa_php):
+        try:
+            with open(aa_php, "r") as f:
+                aa_txt = f.read()
+            if "deny ptrace," in aa_txt:
+                ok_aa, msg_aa = install_apparmor_profiles()
+                if not ok_aa:
+                    warnings.append(msg_aa)
+        except Exception as exc:
+            warnings.append(f"AppArmor slowlog rule warning: {exc}")
+
+    return warnings
+
+
+def get_user_php_versions_in_use(username):
+    """Return sorted list of PHP versions configured or used by username's domains."""
+    versions = set()
+    if not is_valid_target_username(username):
+        return []
+    for conf in glob.glob(os.path.join(PHP_ISOLATION_CONF_DIR, "*", f"{username}.conf")):
+        ver = os.path.basename(os.path.dirname(conf))
+        if re.fullmatch(r"\d+\.\d+", ver):
+            versions.add(ver)
+
+    udata = get_user_data(username)
+    if udata:
+        try:
+            from php_mgr import get_default_php_version, get_php_domains
+            default_php = get_default_php_version()
+            php_domain_map = {d["domain"]: d for d in get_php_domains("admin", None)}
+            for domain in _get_user_all_domains(username, udata):
+                info = php_domain_map.get(domain)
+                if info:
+                    ver = info.get("php_version") or default_php
+                    if ver and ver != "Unknown" and re.fullmatch(r"\d+\.\d+", str(ver)):
+                        versions.add(str(ver))
+        except Exception:
+            pass
+    return sorted(versions)
+
+
+def _resolve_user_slowlog_path(username, php_version):
+    """Return validated slowlog path inside /home/{username}/tmp or raise ValueError."""
+    if not is_valid_target_username(username):
+        raise ValueError("Invalid username.")
+    if not re.fullmatch(r"\d+\.\d+", str(php_version or "")):
+        raise ValueError("Invalid PHP version.")
+    tmp_dir = os.path.abspath(f"/home/{username}/tmp")
+    target = os.path.abspath(os.path.join(tmp_dir, f"php{php_version}-fpm-slow.log"))
+    if os.path.commonpath([tmp_dir, target]) != tmp_dir:
+        raise ValueError("Invalid slowlog path.")
+    if os.path.islink(target):
+        raise ValueError("Refusing to access symlinked slowlog file.")
+    return target
+
+
+def list_user_slowlog_files(username):
+    """Return per-version isolated PHP-FPM slowlog file metadata for username."""
+    if not is_valid_target_username(username):
+        return []
+    versions = get_user_php_versions_in_use(username)
+    for fp in glob.glob(f"/home/{username}/tmp/php*-fpm-slow.log"):
+        m = re.search(r"php(\d+\.\d+)-fpm-slow\.log$", fp)
+        if m:
+            versions.append(m.group(1))
+    items = []
+    for ver in sorted(set(versions)):
+        try:
+            path = _resolve_user_slowlog_path(username, ver)
+        except ValueError:
+            continue
+        exists = os.path.isfile(path)
+        size_kb = round(os.path.getsize(path) / 1024.0, 1) if exists else 0.0
+        svc_name = get_user_php_service_name(username, ver)
+        installed = bool(_find_php_fpm_binary(ver))
+        svc_active = False
+        if installed and shutil.which("systemctl"):
+            r = subprocess.run(["systemctl", "is-active", svc_name], capture_output=True, text=True)
+            svc_active = (r.returncode == 0 and r.stdout.strip() == "active")
+        items.append({
+            "version": ver,
+            "path": path,
+            "exists": exists,
+            "size_kb": size_kb,
+            "installed": installed,
+            "service_name": svc_name,
+            "service_active": svc_active,
+        })
+    return items
+
+
+def set_user_php_slowlog(username, enabled, timeout_seconds=2):
+    """Persist and apply per-user PHP-FPM slowlog settings on isolated pools."""
+    if not is_valid_target_username(username):
+        return False, "Invalid username."
+    udata = get_user_data(username)
+    if not udata:
+        return False, f"User '{username}' does not exist."
+
+    try:
+        timeout_val = int(timeout_seconds)
+    except (TypeError, ValueError):
+        return False, "Slow log threshold must be an integer number of seconds (1-60)."
+    if timeout_val < 1 or timeout_val > 60:
+        return False, "Slow log threshold must be between 1 and 60 seconds."
+
+    if not is_user_isolated(username):
+        return False, (
+            f"Account '{username}' is not using Isolated PHP-FPM pools yet. "
+            "Enable User Isolation for this account first so slow logs are isolated per user."
+        )
+
+    conn = _db_conn()
+    conn.execute(
+        """
+        INSERT INTO php_slowlog_settings (username, enabled, timeout_seconds, updated_at)
+        VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(username) DO UPDATE SET
+            enabled = excluded.enabled,
+            timeout_seconds = excluded.timeout_seconds,
+            updated_at = CURRENT_TIMESTAMP
+        """,
+        (username, 1 if enabled else 0, timeout_val),
+    )
+    conn.commit()
+    conn.close()
+
+    warnings = []
+    if enabled:
+        warnings.extend(_ensure_slowlog_runtime_ready())
+
+    rec = get_user_isolation_record(username)
+    strict_php = bool(rec.get("strict_php"))
+    plan_limits = get_user_plan_limits(username)
+    versions = get_user_php_versions_in_use(username)
+
+    reloaded = 0
+    errors = []
+    for ver in versions:
+        if not _find_php_fpm_binary(ver):
+            warnings.append(f"PHP {ver} skipped (not installed on this server)")
+            continue
+        ok, msg = provision_user_php_fpm(username, ver, strict_php=strict_php, plan_limits=plan_limits)
+        if ok:
+            reloaded += 1
+        else:
+            errors.append(f"PHP {ver}: {msg}")
+
+    if errors and reloaded == 0:
+        return False, f"Saved setting, but failed to apply on pool(s): {'; '.join(errors)}"
+    if errors:
+        warnings.extend(errors)
+
+    state_lbl = f"enabled ({timeout_val}s threshold)" if enabled else "disabled"
+    warn_suffix = f" Warnings: {'; '.join(warnings)}" if warnings else ""
+    if reloaded == 0:
+        return True, f"Slow log {state_lbl} for '{username}'. (No active PHP-FPM pools found yet; will apply automatically when a PHP domain is active.){warn_suffix}"
+    return True, f"Slow log {state_lbl} for '{username}' across {reloaded} isolated PHP-FPM pool(s).{warn_suffix}"
+
+
+def read_user_slowlog(username, php_version, max_lines=250):
+    """Return (ok, content, path) for an isolated user's PHP-FPM slowlog."""
+    try:
+        path = _resolve_user_slowlog_path(username, php_version)
+    except ValueError as exc:
+        return False, str(exc), ""
+    if not os.path.isfile(path):
+        return True, "(Slow log file does not exist yet — no slow requests recorded since enabling.)", path
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()
+        content = "".join(lines[-max_lines:])
+        return True, content or "(Slow log file is empty.)", path
+    except OSError as exc:
+        return False, f"Unable to read slow log: {exc}", path
+
+
+def clear_user_slowlog(username, php_version):
+    """Truncate an isolated user's PHP-FPM slowlog file safely."""
+    try:
+        path = _resolve_user_slowlog_path(username, php_version)
+    except ValueError as exc:
+        return False, str(exc)
+    if not os.path.exists(path):
+        return True, f"Slow log for PHP {php_version} is already empty."
+    try:
+        with open(path, "w", encoding="utf-8"):
+            pass
+        return True, f"Cleared PHP {php_version} slow log for '{username}'."
+    except OSError as exc:
+        return False, f"Failed to clear slow log: {exc}"
 
 
 def _safe_service_token(value):
@@ -321,7 +567,7 @@ profile lite-cpanel-user-php flags=(attach_disconnected,mediate_deleted) {
   deny network inet raw,
   deny network inet6 raw,
   deny network packet,
-  deny ptrace,
+  ptrace peer=lite-cpanel-user-php,
 
   /home/** rwk,
   /tmp/** rwk,
@@ -359,7 +605,7 @@ profile lite-cpanel-user-node flags=(attach_disconnected,mediate_deleted) {
   deny network inet raw,
   deny network inet6 raw,
   deny network packet,
-  deny ptrace,
+  ptrace peer=lite-cpanel-user-php,
 
   /home/** mrwkix,
   /tmp/** mrwk,
@@ -643,6 +889,15 @@ def _build_user_php_fpm_conf(username, php_version, strict_php=False, plan_limit
         if strict_php
         else ""
     )
+    slowlog_cfg = get_user_php_slowlog_settings(username)
+    slowlog_lines = ""
+    if slowlog_cfg.get("enabled"):
+        slow_path = os.path.join(tmp_dir, f"php{php_version}-fpm-slow.log")
+        slow_timeout = int(slowlog_cfg.get("timeout_seconds") or 2)
+        slowlog_lines = (
+            f"slowlog = {slow_path}\n"
+            f"request_slowlog_timeout = {slow_timeout}s\n"
+        )
     return (
         f"[global]\n"
         f"pid = {PHP_RUN_DIR}/{username}/php{php_version}-fpm.pid\n"
@@ -655,6 +910,7 @@ def _build_user_php_fpm_conf(username, php_version, strict_php=False, plan_limit
         f"pm.max_children = 10\n"
         f"pm.process_idle_timeout = 30s\n"
         f"pm.max_requests = 500\n"
+        f"{slowlog_lines}"
         f"php_admin_value[open_basedir] = {home_dir}:{tmp_dir}:/usr/share/php:/usr/share/pear\n"
         f"php_admin_value[sys_temp_dir] = {tmp_dir}\n"
         f"php_admin_value[upload_tmp_dir] = {tmp_dir}\n"
@@ -730,9 +986,11 @@ def provision_user_php_fpm(username, php_version, strict_php=False, plan_limits=
     os.chmod(tmp_dir, 0o700)
 
     error_log_path = os.path.join(tmp_dir, f"php{php_version}-fpm-error.log")
-    if os.path.exists(error_log_path) and not os.path.islink(error_log_path):
-        os.chown(error_log_path, pw.pw_uid, pw.pw_gid)
-        os.chmod(error_log_path, 0o640)
+    slow_log_path = os.path.join(tmp_dir, f"php{php_version}-fpm-slow.log")
+    for lp in (error_log_path, slow_log_path):
+        if os.path.exists(lp) and not os.path.islink(lp):
+            os.chown(lp, pw.pw_uid, pw.pw_gid)
+            os.chmod(lp, 0o640)
 
     _ensure_user_php_runtime_dir(username, pw.pw_uid, pw.pw_gid)
 
@@ -749,11 +1007,12 @@ def provision_user_php_fpm(username, php_version, strict_php=False, plan_limits=
         chk_kwargs["user"] = pw.pw_uid
         chk_kwargs["group"] = pw.pw_gid
     chk = subprocess.run([fpm_bin, "-t", "--fpm-config", conf_path], **chk_kwargs)
-    if os.path.exists(error_log_path) and not os.path.islink(error_log_path):
-        try:
-            os.chown(error_log_path, pw.pw_uid, pw.pw_gid)
-        except OSError:
-            pass
+    for lp in (error_log_path, slow_log_path):
+        if os.path.exists(lp) and not os.path.islink(lp):
+            try:
+                os.chown(lp, pw.pw_uid, pw.pw_gid)
+            except OSError:
+                pass
     if chk.returncode != 0:
         return False, f"PHP-FPM config test failed: {(chk.stderr or chk.stdout).strip()}"
 
@@ -1748,6 +2007,7 @@ def cleanup_user_isolation(username):
     try:
         conn = _db_conn()
         conn.execute("DELETE FROM user_isolation WHERE username = ?", (username,))
+        conn.execute("DELETE FROM php_slowlog_settings WHERE username = ?", (username,))
         conn.commit()
         conn.close()
     except Exception:
