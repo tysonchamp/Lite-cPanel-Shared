@@ -25,6 +25,14 @@ from database_mgr import (
     list_importable_home_files,
     start_database_import_job,
     get_import_job_status,
+    get_mysql_slowlog_global_status,
+    set_mysql_slowlog_global,
+    sync_mysql_slow_logs,
+    clear_global_mysql_slowlog,
+    get_mysql_slowlog_db_list,
+    set_db_slowlog_enabled,
+    read_db_slowlog,
+    clear_db_slowlog,
 )
 
 from mongodb_mgr import (check_mongodb_installed, install_mongodb, get_databases as get_mongo_dbs,
@@ -191,6 +199,49 @@ def databases():
             success, message = delete_mysql_user(db_user, host, role=role, username=username)
             flash(message, 'success' if success else 'danger')
 
+        elif action == 'save_mysql_slowlog_global':
+            if role != 'admin':
+                flash("Access denied. Only the root user can configure global MySQL slow query logging.", "danger")
+                return redirect(url_for('databases.databases'))
+            enabled = request.form.get('slow_query_log') == '1'
+            lqt = request.form.get('long_query_time', '2').strip()
+            not_idx = request.form.get('log_queries_not_using_indexes') == '1'
+            ok, message = set_mysql_slowlog_global(enabled, long_query_time=lqt, log_queries_not_using_indexes=not_idx)
+            flash(message, 'success' if ok else 'danger')
+
+        elif action == 'sync_mysql_slowlogs':
+            if role != 'admin':
+                flash("Access denied.", "danger")
+                return redirect(url_for('databases.databases'))
+            ok, count, message = sync_mysql_slow_logs()
+            flash(message, 'success' if ok else 'danger')
+
+        elif action == 'clear_mysql_slowlog_global':
+            if role != 'admin':
+                flash("Access denied.", "danger")
+                return redirect(url_for('databases.databases'))
+            ok, message = clear_global_mysql_slowlog()
+            flash(message, 'success' if ok else 'danger')
+
+        elif action == 'toggle_db_slowlog':
+            db_name = (request.form.get('db_name') or '').strip()
+            enabled = request.form.get('enabled') == '1'
+            v, e = validate_input(db_name, 'db_name')
+            if not v:
+                flash(f"Validation failed: {e}", "danger")
+                return redirect(url_for('databases.databases'))
+            ok, message = set_db_slowlog_enabled(db_name, enabled, role=role, username=username)
+            flash(message, 'success' if ok else 'danger')
+
+        elif action == 'clear_db_slowlog':
+            db_name = (request.form.get('db_name') or '').strip()
+            v, e = validate_input(db_name, 'db_name')
+            if not v:
+                flash(f"Validation failed: {e}", "danger")
+                return redirect(url_for('databases.databases'))
+            ok, message = clear_db_slowlog(db_name, role=role, username=username)
+            flash(message, 'success' if ok else 'danger')
+
         return redirect(url_for('databases.databases'))
 
     db_details = get_database_details(role, username)
@@ -198,6 +249,8 @@ def databases():
     all_users = get_all_users_details(role, username)
     all_dbs = [db['name'] for db in db_details]
     home_sql_files = list_importable_home_files(username) if (role == 'user' and username) else []
+    mysql_slow_global = get_mysql_slowlog_global_status()
+    mysql_slow_dbs = get_mysql_slowlog_db_list(role=role, username=username)
     return render_template(
         'databases.html',
         db_details=db_details,
@@ -206,7 +259,23 @@ def databases():
         all_dbs=all_dbs,
         home_sql_files=home_sql_files,
         user_prefix=f"{username}_" if (role == 'user' and username) else "",
+        is_admin=(role == 'admin'),
+        mysql_slow_global=mysql_slow_global,
+        mysql_slow_dbs=mysql_slow_dbs,
     )
+
+
+@databases_bp.route('/api/databases/slowlog')
+@login_required
+def api_databases_slowlog():
+    role = session.get('role')
+    username = session.get('username')
+    db_name = (request.args.get('db_name') or '').strip()
+    v, e = validate_input(db_name, 'db_name')
+    if not v:
+        return jsonify({'success': False, 'message': f"Validation failed: {e}"}), 400
+    ok, content, path = read_db_slowlog(db_name, role=role, username=username)
+    return jsonify({'success': ok, 'content': content, 'path': path}), (200 if ok else 403)
 
 
 @databases_bp.route('/databases/import', methods=['POST'])

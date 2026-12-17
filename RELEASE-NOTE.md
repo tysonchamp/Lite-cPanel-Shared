@@ -1,6 +1,10 @@
 # Updates:
 
-# 17.12.2026 (PHP-FPM Slow Log Manager)
+## 17.12.2026 (PHP-FPM & MySQL Slow Log Managers)
+
+- **Per-User & Per-Database MySQL Slow Query Log Splitter (`database_mgr.py`, `run_mysql_slowlog_sync.py`, `routes_databases.py`, `databases.html`)**:
+  - Added Admin global MariaDB slow query log configuration (`slow_query_log`, `long_query_time`, `log_queries_not_using_indexes`, strictly `log_output = FILE`) persisted via `/etc/mysql/mariadb.conf.d/99-lite-cpanel-slowlog.cnf` alongside a 1-minute `/etc/cron.d/lite-cpanel-mysql-slowlog` splitter runner.
+  - Added an incremental inode/offset-tracked slow query parser (`sync_mysql_slow_logs`) that routes entries by `Schema:` / `USE <db>` / single-DB `User@Host` into separate per-database files (`/home/<username>/tmp/mysql-<db>-slow.log` owned `<username>:<username>`, `0o640`, or `/var/log/lite-cpanel/mysql_slowlogs/` for admin DBs), with per-DB Enable/Disable toggles, on-demand Sync & View modal (`/api/databases/slowlog`), and Clear controls for both shared users and Admin.
 
 - **Per-User & Global PHP-FPM Slow Log Manager (`isolation_mgr.py`, `php_mgr.py`, `routes_php.py`, `php.html`, `dashboard.html`)**:
   - Added a **PHP-FPM Slow Log** tab (`/php?tab=slowlog`) accessible to both **shared users** (for their own isolated PHP-FPM pools) and **Admin** (for any user's isolated pool as well as global `www.conf` pools).
