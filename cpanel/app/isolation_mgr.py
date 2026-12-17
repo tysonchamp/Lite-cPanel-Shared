@@ -290,8 +290,9 @@ def list_user_slowlog_files(username):
         exists = os.path.isfile(path)
         size_kb = round(os.path.getsize(path) / 1024.0, 1) if exists else 0.0
         svc_name = get_user_php_service_name(username, ver)
+        installed = bool(_find_php_fpm_binary(ver))
         svc_active = False
-        if shutil.which("systemctl"):
+        if installed and shutil.which("systemctl"):
             r = subprocess.run(["systemctl", "is-active", svc_name], capture_output=True, text=True)
             svc_active = (r.returncode == 0 and r.stdout.strip() == "active")
         items.append({
@@ -299,6 +300,7 @@ def list_user_slowlog_files(username):
             "path": path,
             "exists": exists,
             "size_kb": size_kb,
+            "installed": installed,
             "service_name": svc_name,
             "service_active": svc_active,
         })
@@ -353,14 +355,19 @@ def set_user_php_slowlog(username, enabled, timeout_seconds=2):
     reloaded = 0
     errors = []
     for ver in versions:
+        if not _find_php_fpm_binary(ver):
+            warnings.append(f"PHP {ver} skipped (not installed on this server)")
+            continue
         ok, msg = provision_user_php_fpm(username, ver, strict_php=strict_php, plan_limits=plan_limits)
         if ok:
             reloaded += 1
         else:
             errors.append(f"PHP {ver}: {msg}")
 
-    if errors:
+    if errors and reloaded == 0:
         return False, f"Saved setting, but failed to apply on pool(s): {'; '.join(errors)}"
+    if errors:
+        warnings.extend(errors)
 
     state_lbl = f"enabled ({timeout_val}s threshold)" if enabled else "disabled"
     warn_suffix = f" Warnings: {'; '.join(warnings)}" if warnings else ""

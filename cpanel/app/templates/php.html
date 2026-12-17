@@ -667,9 +667,13 @@
                                     <td class="fw-bold">PHP {{ lf.version }}</td>
                                     <td class="font-monospace small">{{ lf.path }}</td>
                                     <td>
-                                        <span class="badge {% if lf.service_active %}bg-success{% else %}bg-secondary{% endif %}">
-                                            {{ 'Active' if lf.service_active else 'Inactive' }}
-                                        </span>
+                                        {% if not lf.installed %}
+                                            <span class="badge bg-warning text-dark">Not Installed</span>
+                                        {% elif lf.service_active %}
+                                            <span class="badge bg-success">Active</span>
+                                        {% else %}
+                                            <span class="badge bg-secondary">Inactive</span>
+                                        {% endif %}
                                     </td>
                                     <td class="small">{{ lf.size_kb }} KB</td>
                                     <td class="text-end">
@@ -888,9 +892,13 @@
                                 <td class="fw-bold">PHP {{ lf.version }}</td>
                                 <td class="font-monospace small">{{ lf.path }}</td>
                                 <td>
-                                    <span class="badge {% if lf.service_active %}bg-success{% else %}bg-secondary{% endif %}">
-                                        {{ 'Active' if lf.service_active else 'Inactive' }}
-                                    </span>
+                                    {% if not lf.installed %}
+                                        <span class="badge bg-warning text-dark">Not Installed</span>
+                                    {% elif lf.service_active %}
+                                        <span class="badge bg-success">Active</span>
+                                    {% else %}
+                                        <span class="badge bg-secondary">Inactive</span>
+                                    {% endif %}
                                 </td>
                                 <td class="small">{{ lf.size_kb }} KB</td>
                                 <td class="text-end">
