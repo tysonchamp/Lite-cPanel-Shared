@@ -15,7 +15,7 @@ apt-get update
 apt-get install -y net-tools
 apt-get install -y libwww-perl liblwp-protocol-https-perl libgd-graph-perl libcrypt-ssleay-perl
 apt-get install -y zip unzip curl gnupg ca-certificates lsb-release
-apt-get install -y python3-venv python3-pip libmysqlclient-dev pkg-config \
+apt-get install -y python3-venv python3-pip python3-dev gcc libmysqlclient-dev pkg-config \
     pure-ftpd libwww-perl sendmail iptables wget tar goaccess \
     bind9 bind9utils dnsutils acl apparmor-utils rsync openssh-client
 
@@ -119,13 +119,14 @@ if [ ! -d "/etc/csf" ]; then
     # sed -i 's/TESTING = "1"/TESTING = "0"/' /etc/csf/csf.conf
 
     echo "Whitelisting Lite-cPanel system processes..."
+    SYSTEM_PYTHON_BIN=$(readlink -f "$(command -v python3 2>/dev/null || echo /usr/bin/python3)" 2>/dev/null || echo "/usr/bin/python3")
     cat <<EOT >> /etc/csf/csf.pignore
 exe:/usr/sbin/nginx
 exe:/usr/sbin/rsyslogd
 exe:/usr/lib/systemd/systemd-timesyncd
 exe:/usr/lib/systemd/systemd-networkd
 exe:/usr/bin/htcacheclean
-exe:/usr/bin/python3.12
+exe:${SYSTEM_PYTHON_BIN}
 user:www-data
 EOT
 

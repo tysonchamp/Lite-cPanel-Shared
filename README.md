@@ -220,6 +220,7 @@ It bundles a full automated LAMP/LEMP stack installer alongside a browser-based 
 | **Ubuntu** | 20.04 LTS (Focal) | ✅ Fully Supported |
 | **Ubuntu** | 22.04 LTS (Jammy) | ✅ Fully Supported |
 | **Ubuntu** | 24.04 LTS (Noble) | ✅ Fully Supported |
+| **Ubuntu** | 26.04 LTS (Resolute) | ✅ Fully Supported |
 | **Debian** | 11 (Bullseye) | ⚠️ Mostly Compatible |
 | **Debian** | 12 (Bookworm) | ⚠️ Mostly Compatible |
 | Other Linux | Any | ❌ Not Tested |

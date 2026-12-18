@@ -1,6 +1,11 @@
 # Updates:
 
-## 18.12.2026 (4-Tab Backup Management, Scope Toggles, FTP/SFTP & MySQL Live/Slow Pages)
+## 18.12.2026 (Ubuntu 26 / Python 3.14 Compatibility, 4-Tab Backup UI & MySQL Live/Slow Pages)
+
+- **Ubuntu 24 (Python 3.12) & Ubuntu 26 (Python 3.14) Compatibility (`auth.py`, `migration_mgr.py`, `requirements.txt`, `scripts/install_cpanel.sh`)**:
+  - Replaced removed PEP 594 stdlib modules (`spwd` and `crypt`) in `auth.py` with thread-safe `libcrypt` `crypt_r` verification (`ctypes` + `hmac.compare_digest`), direct `/etc/shadow` + `getent shadow` lookup, and optional `spwd`/`crypt` fallback on Python <= 3.12.
+  - Updated `_safe_extract_tar()` in `migration_mgr.py` to pass `filter="fully_trusted"` when supported (Python 3.12+/3.14 PEP 706) after explicit member & link validation so migration symlinks and permissions behave identically across Ubuntu 24 and 26.
+  - Relaxed strict equality pins on `gunicorn>=21.2.0` and `psutil>=5.9.6` in `cpanel/requirements.txt` for Python 3.14 binary wheel compatibility, added `python3-dev gcc` to `scripts/install_cpanel.sh`, and replaced the hardcoded `/usr/bin/python3.12` CSF `csf.pignore` entry with dynamic `python3` binary resolution.
 
 - **Reworked 4-Tab Backup Management & Scope Controls (`backup_mgr.py`, `run_backup.py`, `routes_system.py`, `backups.html`)**:
   - Reorganized `/backups` into four dedicated top-level tabs: **Backup Settings** (general scope, schedule, local, FTP/FTPS/SFTP, and S3 configuration), **Local Backups**, **Remote FTP / SFTP**, and **S3 / Spaces**.

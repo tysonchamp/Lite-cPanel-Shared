@@ -450,7 +450,12 @@ def _safe_extract_tar(archive_path, dest_dir, preserve_symlinks=False):
                 raise ValueError(f"Archive path escapes destination: {member.name}")
             if not preserve_symlinks and (member.issym() or member.islnk()):
                 raise ValueError(f"Unexpected link in metadata archive: {member.name}")
-        tf.extractall(dest_abs, members=members)
+        # Members are explicitly validated above; opt out of Python 3.14's 'data' filter
+        # so preserve_symlinks=True and source permissions remain consistent across Python 3.12 and 3.14.
+        extract_kwargs = {"members": members}
+        if hasattr(tarfile, "fully_trusted_filter"):
+            extract_kwargs["filter"] = "fully_trusted"
+        tf.extractall(dest_abs, **extract_kwargs)
 
 
 # ---------------------------------------------------------------------------
