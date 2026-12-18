@@ -1,0 +1,231 @@
+{% extends 'base.html' %}
+
+{% block header_title %}MySQL Slow Query Logs{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+    <div>
+        <p class="text-muted small mb-0">
+            Configure global MariaDB/MySQL slow query capture (<code>log_output = FILE</code>) and inspect per-database slow query logs stored in each user's home directory.
+        </p>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+        <a href="{{ url_for('databases.databases') }}" class="btn btn-sm btn-outline-secondary">
+            <i class="fas fa-database me-1"></i>Databases
+        </a>
+        <a href="{{ url_for('databases.databases_live') }}" class="btn btn-sm btn-outline-primary">
+            <i class="fas fa-bolt me-1"></i>Live Queries &amp; Connections
+        </a>
+    </div>
+</div>
+
+<div class="card shadow-sm border-0 mb-4">
+    <div class="card-header bg-white border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <h5 class="mb-0"><i class="fas fa-stopwatch text-warning me-2"></i>Slow Query Capture Configuration</h5>
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+            {% if mysql_slow_global.enabled %}
+                <span class="badge bg-success">Global Capture ON ({{ mysql_slow_global.log_output }}, &ge; {{ mysql_slow_global.long_query_time }}s)</span>
+            {% else %}
+                <span class="badge bg-secondary">Global Capture OFF</span>
+            {% endif %}
+            {% if is_admin %}
+            <form method="POST" action="{{ url_for('databases.databases_slow_logs') }}" class="d-inline mb-0">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="action" value="sync_mysql_slowlogs">
+                <button type="submit" class="btn btn-sm btn-outline-primary">
+                    <i class="fas fa-sync-alt me-1"></i>Sync &amp; Split Now
+                </button>
+            </form>
+            <form method="POST" action="{{ url_for('databases.databases_slow_logs') }}" class="d-inline mb-0" onsubmit="return confirm('Sync pending entries and clear the global MySQL slow query log file?')">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="action" value="clear_mysql_slowlog_global">
+                <button type="submit" class="btn btn-sm btn-outline-danger">
+                    <i class="fas fa-eraser me-1"></i>Clear Global Log ({{ mysql_slow_global.file_size_mb }} MB)
+                </button>
+            </form>
+            {% endif %}
+        </div>
+    </div>
+    <div class="card-body">
+        {% if is_admin %}
+        <form method="POST" action="{{ url_for('databases.databases_slow_logs') }}" class="row g-3 align-items-end p-3 rounded border bg-light bg-opacity-50">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="action" value="save_mysql_slowlog_global">
+            <div class="col-md-4">
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" id="mysqlGlobalSlowOn" name="slow_query_log" value="1" {% if mysql_slow_global.enabled %}checked{% endif %}>
+                    <label class="form-check-label fw-bold" for="mysqlGlobalSlowOn">Enable Global Slow Log</label>
+                </div>
+                <small class="text-muted d-block">Writes <code>log_output = FILE</code> to <code>{{ mysql_slow_global.slow_query_log_file }}</code> and auto-splits every 1 min.</small>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label small fw-bold mb-1">Long Query Time (seconds)</label>
+                <select name="long_query_time" class="form-select form-select-sm">
+                    {% for val in [0.5, 1.0, 2.0, 3.0, 5.0, 10.0, 30.0] %}
+                    <option value="{{ val }}" {% if mysql_slow_global.long_query_time == val %}selected{% endif %}>{{ val }}s</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-3">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="mysqlNoIdx" name="log_queries_not_using_indexes" value="1" {% if mysql_slow_global.log_queries_not_using_indexes %}checked{% endif %}>
+                    <label class="form-check-label small" for="mysqlNoIdx">Log queries not using indexes</label>
+                </div>
+            </div>
+            <div class="col-md-2">
+                <button type="submit" class="btn btn-sm btn-primary w-100">
+                    <i class="fas fa-save me-1"></i>Save
+                </button>
+            </div>
+        </form>
+        {% elif not mysql_slow_global.enabled %}
+        <div class="alert alert-info small mb-0">
+            <i class="fas fa-info-circle me-1"></i>
+            Global MariaDB slow query capture is currently disabled by the server administrator. You can still toggle or view your per-database log files below once global capture is enabled.
+        </div>
+        {% else %}
+        <div class="small text-muted">
+            <i class="fas fa-check-circle text-success me-1"></i>
+            Global capture is active (<code>log_output = FILE</code>, logging queries taking &ge; <strong>{{ mysql_slow_global.long_query_time }}s</strong>). Enable logging on any of your databases below to collect entries in your account.
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Per-Database Slow Logs Table -->
+<div class="card shadow-sm border-0">
+    <div class="card-header bg-white border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <h5 class="mb-0">Per-Database Slow Log Files ({{ mysql_slow_dbs|length }})</h5>
+        <input type="text" id="slowDbSearch" class="form-control form-control-sm" style="max-width: 260px;" placeholder="Filter database or owner..." oninput="filterSlowDbs(this.value)">
+    </div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="bg-light">
+                    <tr>
+                        <th class="ps-4">Database</th>
+                        {% if is_admin %}<th>Owner</th>{% endif %}
+                        <th>Slow Log File Path</th>
+                        <th>Status</th>
+                        <th>Size</th>
+                        <th class="text-end pe-4">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for sdb in mysql_slow_dbs %}
+                    <tr class="slow-db-row" data-search="{{ (sdb.db_name ~ ' ' ~ sdb.owner)|lower }}">
+                        <td class="ps-4 fw-bold"><i class="fas fa-database text-primary me-2"></i>{{ sdb.db_name }}</td>
+                        {% if is_admin %}<td><span class="badge bg-light text-dark border">{{ sdb.owner }}</span></td>{% endif %}
+                        <td class="font-monospace small">{{ sdb.log_path }}</td>
+                        <td>
+                            {% if sdb.enabled %}
+                                <span class="badge bg-success">Enabled</span>
+                            {% else %}
+                                <span class="badge bg-secondary">Disabled</span>
+                            {% endif %}
+                        </td>
+                        <td class="small">{{ sdb.size_kb }} KB</td>
+                        <td class="text-end pe-4 text-nowrap">
+                            <form method="POST" action="{{ url_for('databases.databases_slow_logs') }}" class="d-inline">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input type="hidden" name="action" value="toggle_db_slowlog">
+                                <input type="hidden" name="db_name" value="{{ sdb.db_name }}">
+                                <input type="hidden" name="enabled" value="{{ '0' if sdb.enabled else '1' }}">
+                                <button type="submit" class="btn btn-sm py-0 px-2 {% if sdb.enabled %}btn-outline-warning{% else %}btn-outline-success{% endif %}">
+                                    {{ 'Disable' if sdb.enabled else 'Enable' }}
+                                </button>
+                            </form>
+                            <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2"
+                                    data-db="{{ sdb.db_name }}"
+                                    onclick="openDbSlowlogViewer(this.dataset.db)">
+                                <i class="fas fa-eye me-1"></i>View
+                            </button>
+                            {% if sdb.exists and sdb.size_kb > 0 %}
+                            <a href="{{ url_for('databases.databases_slowlog_download', db_name=sdb.db_name) }}" class="btn btn-sm btn-outline-secondary py-0 px-2" title="Download full slow log file">
+                                <i class="fas fa-download"></i>
+                            </a>
+                            {% endif %}
+                            <form method="POST" action="{{ url_for('databases.databases_slow_logs') }}" class="d-inline"
+                                  data-db="{{ sdb.db_name }}"
+                                  onsubmit="return confirm('Clear slow query log for ' + this.dataset.db + '?')">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input type="hidden" name="action" value="clear_db_slowlog">
+                                <input type="hidden" name="db_name" value="{{ sdb.db_name }}">
+                                <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2">Clear</button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% else %}
+                    <tr>
+                        <td colspan="{{ 6 if is_admin else 5 }}" class="text-center py-4 text-muted">
+                            No databases available for slow query logging yet.
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- MySQL Slow Query Log Viewer Modal -->
+<div class="modal fade" id="dbSlowlogModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <div>
+                    <h5 class="modal-title mb-0" id="dbSlowlogTitle">Database Slow Query Log</h5>
+                    <small class="text-muted font-monospace" id="dbSlowlogPath"></small>
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-primary" onclick="refreshDbSlowlogViewer()">
+                        <i class="fas fa-sync-alt me-1"></i>Sync &amp; Refresh
+                    </button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+            </div>
+            <div class="modal-body bg-dark text-light p-0">
+                <pre id="dbSlowlogContent" class="p-3 mb-0 small" style="max-height: 68vh; overflow-y: auto; white-space: pre-wrap; word-break: break-word;">Loading...</pre>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+let _activeSlowDb = null;
+
+function filterSlowDbs(q) {
+    const term = (q || '').trim().toLowerCase();
+    document.querySelectorAll('.slow-db-row').forEach(row => {
+        row.style.display = (!term || (row.dataset.search || '').includes(term)) ? '' : 'none';
+    });
+}
+
+async function openDbSlowlogViewer(dbName) {
+    _activeSlowDb = dbName;
+    document.getElementById('dbSlowlogTitle').textContent = 'Slow Query Log: ' + dbName;
+    document.getElementById('dbSlowlogPath').textContent = '';
+    const modal = new bootstrap.Modal(document.getElementById('dbSlowlogModal'));
+    modal.show();
+    await refreshDbSlowlogViewer();
+}
+
+async function refreshDbSlowlogViewer() {
+    if (!_activeSlowDb) return;
+    const pre = document.getElementById('dbSlowlogContent');
+    pre.textContent = 'Syncing and loading slow queries...';
+    try {
+        const res = await fetch('/api/databases/slowlog?db_name=' + encodeURIComponent(_activeSlowDb));
+        const data = await res.json();
+        document.getElementById('dbSlowlogPath').textContent = data.path || '';
+        pre.textContent = data.success ? (data.content || '(Empty)') : (data.message || 'Unable to load slow log.');
+        pre.scrollTop = pre.scrollHeight;
+    } catch (err) {
+        pre.textContent = 'Failed to fetch slow log: ' + err.message;
+    }
+}
+</script>
+{% endblock %}
+

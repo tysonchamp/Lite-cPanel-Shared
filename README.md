@@ -84,7 +84,8 @@ It bundles a full automated LAMP/LEMP stack installer alongside a browser-based 
 - Create MySQL/MariaDB databases with a dedicated user and strong password
 - **Full MySQL User Management** — Attach new or existing users (auto-prefixed per shared account) with **Read Only** or **Read & Write** grants, modify permissions, detach from databases, delete users, change passwords, and restrict host access (`localhost`, specific IP, or `%`)
 - **Large Database Import** — Stream `.sql`, `.sql.gz`, `.gz`, or Zip-Slip-validated `.zip` dumps via browser upload (up to 1 GB with XHR progress) or direct **Server / Home File** selection directly into native `mysql`/`mariadb` CLI in a background worker with live status polling
-- **Per-User & Per-Database MySQL Slow Query Logs** — Admin global MariaDB slow query capture (`log_output = FILE` only) with an automated 1-minute incremental splitter (`run_mysql_slowlog_sync.py`) writing per-database logs into `/home/<user>/tmp/mysql-<db>-slow.log` (or `/var/log/lite-cpanel/mysql_slowlogs/` for admin DBs), with per-DB enable/disable toggles, on-demand Sync & View modal, and Clear controls for both shared users and Admin
+- **Per-User & Per-Database MySQL Slow Query Logs (`/databases/slow-logs`)** — Dedicated slow query log manager with Admin global MariaDB slow query capture (`log_output = FILE` only) and an automated 1-minute incremental splitter (`run_mysql_slowlog_sync.py`) writing per-database logs into `/home/<user>/tmp/mysql-<db>-slow.log` (or `/var/log/lite-cpanel/mysql_slowlogs/` for admin DBs), with per-DB enable/disable toggles, on-demand Sync & View modal, file download, and Clear controls for both shared users and Admin
+- **MySQL Live Queries & Connections (`/databases/live`)** — Dedicated real-time MySQL/MariaDB monitor (`SHOW FULL PROCESSLIST`) with configurable auto-refresh (`2s` / `5s` / `Paused`), connection counts by MySQL user and database, `Hide Sleep` and search filters, full SQL inspector modal, and RBAC-scoped `Kill Query` / `Kill Conn` thread termination
 - **Safe delete** — automatically removes the associated MySQL user when a database is deleted (or revokes only the specific grants if the user is shared)
 - One-click **phpMyAdmin login** via secure single-sign-on token bridge
 
@@ -177,10 +178,11 @@ It bundles a full automated LAMP/LEMP stack installer alongside a browser-based 
 - **Quick-Pull & Live Build Terminal** — Trigger instant deployments directly from Domains, Next.js, or Docker action bars and stream build output in an auto-refreshing log modal
 
 ### 💾 Backup & Restore Manager
+- **4-Tab Backup Workspace** — Cleanly separated **Backup Settings**, **Local Backups**, **Remote FTP / SFTP**, and **S3 / Spaces** tabs for configuring destinations and browsing/restoring archives without clutter
 - **Persistent Config & Safe Scheduling** — Stores `backup_config.json` outside the Git repo (`/var/lib/lite-cpanel/backup_config.json`) so panel updates never erase settings, with predefined safe cron interval presets and manual backup triggers
-- **Full Stack Coverage** — Generates individual MySQL `.sql` dumps plus `.tar.gz` archives for both `/var/www/<domain>` sites and shared user web roots (`/home/<user>/public_html`)
-- **Local & Remote Storage** — Retain local `/backup` archives with day-based cleanup rules, or upload to remote FTP servers and S3 / DigitalOcean Spaces with configurable folder prefix (`s3_path`) and automated S3 expiration cleanup (`s3_retention_days`)
-- **Full Restore Engine** — Restore MySQL databases (with optional auto-create DB and foreign-key safety), shared user accounts (preserving `<user>:<user>` ownership), or `/var/www` domains from **Local Backups**, **Remote S3 / Spaces**, or **Upload & Restore** archives — with Tar-Slip/symlink validation, Merge vs. Clean Replace modes, optional pre-restore safety snapshots (`/backup/pre-restore/`), direct backup downloads, and an in-panel log viewer
+- **Configurable Backup Scope** — Independently toggle **MySQL Databases** (`.sql` dumps) and **Website & Account Files** (`/var/www/<domain>` + `/home/<user>/public_html` `.tar.gz` archives) to run MySQL-only, files-only, or full-stack backups
+- **Local, Remote FTP/FTPS/SFTP & S3 Storage** — Retain local `/backup` archives with day-based cleanup rules, upload/browse/restore over **FTP**, **FTPS (TLS)**, or **SFTP (SSH)**, or sync with S3 / DigitalOcean Spaces (`s3_path` prefix + `s3_retention_days` cleanup)
+- **Full Restore Engine** — Restore MySQL databases (with optional auto-create DB and foreign-key safety), shared user accounts (preserving `<user>:<user>` ownership), or `/var/www` domains from **Local Backups**, **Remote FTP / SFTP**, **Remote S3 / Spaces**, or **Upload & Restore** archives — with Tar-Slip/symlink validation, Merge vs. Clean Replace modes, optional pre-restore safety snapshots (`/backup/pre-restore/`), direct backup downloads, and an in-panel log viewer
 
 ### 🚚 Lite cPanel to Lite cPanel Data Migration *(Admin only)*
 - **Direct Server-to-Server SSH Transfer (`/admin/migration`)** — Connect from a new Lite cPanel server to an old Lite cPanel server via SSH (Password, Server Ed25519 Migration Key, or Custom Private Key), scan plans, accounts, home sizes, databases, SSL, and conflicts, and transfer selected accounts or the full server with live progress and streaming logs
@@ -218,6 +220,7 @@ It bundles a full automated LAMP/LEMP stack installer alongside a browser-based 
 | **Ubuntu** | 20.04 LTS (Focal) | ✅ Fully Supported |
 | **Ubuntu** | 22.04 LTS (Jammy) | ✅ Fully Supported |
 | **Ubuntu** | 24.04 LTS (Noble) | ✅ Fully Supported |
+| **Ubuntu** | 26.04 LTS (Resolute) | ✅ Fully Supported |
 | **Debian** | 11 (Bullseye) | ⚠️ Mostly Compatible |
 | **Debian** | 12 (Bookworm) | ⚠️ Mostly Compatible |
 | Other Linux | Any | ❌ Not Tested |
@@ -390,6 +393,8 @@ Lite-cPanel-Shared/
 │           ├── processes.html
 │           ├── docker.html
 │           ├── databases.html
+│           ├── databases_live.html
+│           ├── databases_slowlogs.html
 │           ├── mongodb.html
 │           ├── filemanager.html
 │           ├── ftp.html

@@ -9,7 +9,7 @@ from backup_mgr import (get_backup_settings, save_backup_settings, trigger_manua
                         get_local_backups, delete_local_backup,
                         get_backup_schedule_presets, ALLOWED_BACKUP_CRONS,
                         get_local_backup_filepath, start_restore_job, get_restore_job_status,
-                        list_s3_backups, get_backup_log)
+                        list_s3_backups, list_ftp_backups, get_backup_log)
 from csf_mgr import (check_csf_installed, get_csf_status, csf_action, csf_ip_action, csf_temp_ip_action,
                            get_csf_file, save_csf_file, get_csf_temp_entries,
                            get_open_ports, get_csf_conf_settings, save_csf_conf_key, remove_from_csf_file)
@@ -89,16 +89,19 @@ def backups():
                 retention_days = 7
 
             settings = {
+                'backup_mysql': request.form.get('backup_mysql') == 'yes',
+                'backup_files': request.form.get('backup_files') == 'yes',
                 'local_enabled': request.form.get('local_enabled') == 'yes',
                 'ftp_enabled': request.form.get('ftp_enabled') == 'yes',
-                'ftp_host': request.form.get('ftp_host', ''),
-                'ftp_port': request.form.get('ftp_port', '21'),
-                'ftp_user': request.form.get('ftp_user', ''),
+                'ftp_protocol': (request.form.get('ftp_protocol') or 'ftp').strip().lower(),
+                'ftp_host': request.form.get('ftp_host', '').strip(),
+                'ftp_port': request.form.get('ftp_port', '21').strip(),
+                'ftp_user': request.form.get('ftp_user', '').strip(),
                 'ftp_pass': request.form.get('ftp_pass', ''),
-                'ftp_path': request.form.get('ftp_path', '/'),
+                'ftp_path': request.form.get('ftp_path', '/').strip(),
                 's3_enabled': request.form.get('s3_enabled') == 'yes',
-                's3_endpoint': request.form.get('s3_endpoint', ''),
-                's3_access_key': request.form.get('s3_access_key', ''),
+                's3_endpoint': request.form.get('s3_endpoint', '').strip(),
+                's3_access_key': request.form.get('s3_access_key', '').strip(),
                 's3_secret_key': request.form.get('s3_secret_key', ''),
                 's3_bucket': request.form.get('s3_bucket', '').strip(),
                 's3_region': request.form.get('s3_region', '').strip(),
@@ -109,15 +112,18 @@ def backups():
             }
             success, msg = save_backup_settings(settings)
             flash(msg, "success" if success else "danger")
+            return redirect(url_for('system.backups', tab='settings'))
             
         elif action == 'trigger_backup':
             success, msg = trigger_manual_backup()
             flash(msg, "success" if success else "danger")
+            return redirect(url_for('system.backups', tab='local'))
             
         elif action == 'delete_backup':
             filename = request.form.get('filename')
             success, msg = delete_local_backup(filename)
             flash(msg, "success" if success else "danger")
+            return redirect(url_for('system.backups', tab='local'))
             
         return redirect(url_for('system.backups'))
 
@@ -125,12 +131,16 @@ def backups():
     local_backups = get_local_backups()
     schedule_presets = get_backup_schedule_presets()
     is_legacy_schedule = bool(settings.get('schedule')) and settings.get('schedule') not in ALLOWED_BACKUP_CRONS
+    active_tab = (request.args.get('tab') or 'settings').strip()
+    if active_tab not in ('settings', 'local', 'ftp', 's3'):
+        active_tab = 'settings'
     return render_template(
         'backups.html',
         settings=settings,
         local_backups=local_backups,
         schedule_presets=schedule_presets,
-        is_legacy_schedule=is_legacy_schedule
+        is_legacy_schedule=is_legacy_schedule,
+        active_tab=active_tab,
     )
 
 
@@ -237,6 +247,15 @@ def backups_download():
 def backups_s3_list():
     """Lists restorable backups from the configured S3 / DigitalOcean Spaces bucket."""
     ok, msg, items = list_s3_backups()
+    return jsonify({'success': ok, 'message': msg, 'items': items}), (200 if ok else 400)
+
+
+@system_bp.route('/backups/ftp-list')
+@login_required
+@admin_required
+def backups_ftp_list():
+    """Lists restorable backups from the configured Remote FTP / FTPS / SFTP server."""
+    ok, msg, items = list_ftp_backups()
     return jsonify({'success': ok, 'message': msg, 'items': items}), (200 if ok else 400)
 
 

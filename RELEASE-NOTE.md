@@ -1,5 +1,22 @@
 # Updates:
 
+## 18.12.2026 (Ubuntu 26 / Python 3.14 Compatibility, 4-Tab Backup UI & MySQL Live/Slow Pages)
+
+- **Ubuntu 24 (Python 3.12) & Ubuntu 26 (Python 3.14) Compatibility (`auth.py`, `migration_mgr.py`, `requirements.txt`, `scripts/install_cpanel.sh`)**:
+  - Replaced removed PEP 594 stdlib modules (`spwd` and `crypt`) in `auth.py` with thread-safe `libcrypt` `crypt_r` verification (`ctypes` + `hmac.compare_digest`), direct `/etc/shadow` + `getent shadow` lookup, and optional `spwd`/`crypt` fallback on Python <= 3.12.
+  - Updated `_safe_extract_tar()` in `migration_mgr.py` to pass `filter="fully_trusted"` when supported (Python 3.12+/3.14 PEP 706) after explicit member & link validation so migration symlinks and permissions behave identically across Ubuntu 24 and 26.
+  - Relaxed strict equality pins on `gunicorn>=21.2.0` and `psutil>=5.9.6` in `cpanel/requirements.txt` for Python 3.14 binary wheel compatibility, added `python3-dev gcc` to `scripts/install_cpanel.sh`, and replaced the hardcoded `/usr/bin/python3.12` CSF `csf.pignore` entry with dynamic `python3` binary resolution.
+
+- **Reworked 4-Tab Backup Management & Scope Controls (`backup_mgr.py`, `run_backup.py`, `routes_system.py`, `backups.html`)**:
+  - Reorganized `/backups` into four dedicated top-level tabs: **Backup Settings** (general scope, schedule, local, FTP/FTPS/SFTP, and S3 configuration), **Local Backups**, **Remote FTP / SFTP**, and **S3 / Spaces**.
+  - Added **Backup Scope** toggles (`backup_mysql` and `backup_files`) so admins can back up **MySQL Databases only**, **Website & Account Files only**, or **both**, with validation ensuring at least one scope remains enabled.
+  - Added **FTP / FTPS / SFTP** protocol selection (`ftp_protocol`), automatic default port switching (`21`/`22`), OpenSSH batch SFTP upload/listing/download (`sftp_run_batch` via `SSH_ASKPASS`), a new `/backups/ftp-list` endpoint, and full restore support from remote FTP/FTPS/SFTP archives.
+
+- **Dedicated MySQL Live Queries & Slow Query Log Pages (`database_mgr.py`, `routes_databases.py`, `databases_live.html`, `databases_slowlogs.html`, `databases.html`, `base.html`, `dashboard.html`)**:
+  - Moved **MySQL Slow Query Logs** to a dedicated page (`/databases/slow-logs`, `databases_slowlogs.html`) with search filtering, per-DB `.log` download (`/databases/slow-logs/download/<db_name>`), Admin global `FILE` capture config, and per-DB enable/disable/view/clear controls.
+  - Added a dedicated **MySQL Live Queries & Connections** page (`/databases/live`, `databases_live.html`) backed by `/api/databases/live` and `/api/databases/kill`: shows live Connections, Running Queries, Slow Queries, Queries/s, Uptime, per-user & per-DB connection breakdown pills, `SHOW FULL PROCESSLIST` with `Hide Sleep` & search filters, full SQL inspector modal, configurable auto-refresh (`2s`/`5s`/`Paused`), and RBAC-scoped `KILL QUERY` / `KILL` thread controls (strictly scoped to owned DBs/users for shared accounts).
+
+
 ## 17.12.2026 (Admin Dashboard Telemetry, PHP-FPM & MySQL Slow Log Managers)
 
 - **Enhanced Admin System Dashboard (`routes_dashboard.py`, `dashboard.html`)**:

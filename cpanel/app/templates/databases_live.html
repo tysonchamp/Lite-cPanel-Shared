@@ -1,0 +1,317 @@
+{% extends 'base.html' %}
+
+{% block header_title %}MySQL Live Queries &amp; Connections{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+    <div>
+        <p class="text-muted small mb-0">
+            Real-time MySQL / MariaDB connection monitor and running query inspector (<code>SHOW FULL PROCESSLIST</code>).
+            {% if not is_admin %}Showing threads belonging to your databases and MySQL users.{% endif %}
+        </p>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+        <a href="{{ url_for('databases.databases') }}" class="btn btn-sm btn-outline-secondary">
+            <i class="fas fa-database me-1"></i>Databases
+        </a>
+        <a href="{{ url_for('databases.databases_slow_logs') }}" class="btn btn-sm btn-outline-warning">
+            <i class="fas fa-stopwatch me-1"></i>Slow Query Logs
+        </a>
+    </div>
+</div>
+
+<!-- Live Summary Cards -->
+<div class="row g-3 mb-4">
+    <div class="col-md-3 col-6">
+        <div class="stat-card">
+            <span class="stat-card-icon bg-primary bg-opacity-10 text-primary"><i class="fas fa-project-diagram"></i></span>
+            <h3>Connections</h3>
+            <p id="liveConnCount">
+                {% if live_data.online %}
+                    {{ live_data.summary.threads_connected }}{% if live_data.summary.max_connections %} <small class="text-muted fw-normal fs-6">/ {{ live_data.summary.max_connections }}</small>{% endif %}
+                {% else %}
+                    Offline
+                {% endif %}
+            </p>
+        </div>
+    </div>
+    <div class="col-md-3 col-6">
+        <div class="stat-card">
+            <span class="stat-card-icon bg-warning bg-opacity-10 text-warning"><i class="fas fa-bolt"></i></span>
+            <h3>Running Queries</h3>
+            <p id="liveActiveCount">{{ live_data.summary.active_queries if live_data.online else '--' }}</p>
+        </div>
+    </div>
+    <div class="col-md-3 col-6">
+        <div class="stat-card">
+            <span class="stat-card-icon bg-danger bg-opacity-10 text-danger"><i class="fas fa-clock"></i></span>
+            <h3>Total Slow Queries</h3>
+            <p id="liveSlowCount">{{ live_data.summary.slow_queries if live_data.online else '--' }}</p>
+        </div>
+    </div>
+    <div class="col-md-3 col-6">
+        <div class="stat-card">
+            <span class="stat-card-icon bg-success bg-opacity-10 text-success"><i class="fas fa-tachometer-alt"></i></span>
+            <h3>Queries / s &middot; Uptime</h3>
+            <p id="liveQpsUptime">
+                {% if live_data.online %}
+                    {{ live_data.summary.queries_per_sec }} <small class="text-muted fw-normal fs-6">&middot; {{ live_data.summary.uptime_human }}</small>
+                {% else %}
+                    --
+                {% endif %}
+            </p>
+        </div>
+    </div>
+</div>
+
+<!-- Connection Breakdown Pills -->
+<div class="row g-3 mb-4">
+    <div class="col-lg-6">
+        <div class="card h-100">
+            <div class="card-header py-2 d-flex justify-content-between align-items-center">
+                <span class="small fw-bold text-muted text-uppercase">Connections by MySQL User</span>
+            </div>
+            <div class="card-body py-2" id="liveByUserWrap">
+                {% for item in live_data.by_user %}
+                    <span class="badge bg-light text-dark border me-1 mb-1">{{ item.name }}: <strong>{{ item.count }}</strong></span>
+                {% else %}
+                    <span class="text-muted small">No active connections.</span>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="card h-100">
+            <div class="card-header py-2 d-flex justify-content-between align-items-center">
+                <span class="small fw-bold text-muted text-uppercase">Connections by Database</span>
+            </div>
+            <div class="card-body py-2" id="liveByDbWrap">
+                {% for item in live_data.by_db %}
+                    <span class="badge bg-light text-dark border me-1 mb-1">{{ item.name }}: <strong>{{ item.count }}</strong></span>
+                {% else %}
+                    <span class="text-muted small">No database-bound connections.</span>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Live Processlist Card -->
+<div class="card shadow-sm border-0">
+    <div class="card-header bg-white border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div class="d-flex align-items-center gap-2">
+            <h5 class="mb-0"><i class="fas fa-stream text-primary me-2"></i>Live Process List</h5>
+            <span id="liveLastUpdated" class="badge bg-light text-muted border font-monospace">Live</span>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <input type="text" id="liveSearchInput" class="form-control form-control-sm" style="width: 210px;" placeholder="Filter user, DB, SQL..." oninput="applyLiveFilter()">
+            <div class="form-check form-switch mb-0 ms-1">
+                <input class="form-check-input" type="checkbox" id="hideSleepToggle" onchange="fetchLiveProcesslist()">
+                <label class="form-check-label small fw-semibold" for="hideSleepToggle">Hide Sleep</label>
+            </div>
+            <select id="refreshIntervalSelect" class="form-select form-select-sm" style="width: 120px;" onchange="updateLiveRefreshTimer()">
+                <option value="2000" selected>Refresh: 2s</option>
+                <option value="5000">Refresh: 5s</option>
+                <option value="0">Paused</option>
+            </select>
+            <button type="button" class="btn btn-sm btn-outline-primary" onclick="fetchLiveProcesslist()">
+                <i class="fas fa-sync-alt"></i>
+            </button>
+        </div>
+    </div>
+    <div class="card-body p-0">
+        <div id="liveActionAlert" class="alert d-none m-3 mb-0 py-2 small"></div>
+        <div class="table-responsive">
+            <table class="table table-hover table-sm align-middle mb-0" style="font-size: 12.5px;">
+                <thead class="bg-light">
+                    <tr>
+                        <th class="ps-3">ID</th>
+                        <th>User</th>
+                        <th>Host</th>
+                        <th>Database</th>
+                        <th>Command</th>
+                        <th class="text-end">Time</th>
+                        <th>State</th>
+                        <th>Query / Info</th>
+                        <th class="text-end pe-3">Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="liveProcBody">
+                    {% for p in live_data.processes %}
+                    <tr class="live-proc-row" data-search="{{ (p.user ~ ' ' ~ p.db ~ ' ' ~ p.host ~ ' ' ~ p.state ~ ' ' ~ p.info)|lower }}">
+                        <td class="ps-3 font-monospace fw-bold">{{ p.id }}</td>
+                        <td class="font-monospace">{{ p.user }}</td>
+                        <td class="text-muted small">{{ p.host }}</td>
+                        <td><span class="badge bg-light text-dark border">{{ p.db }}</span></td>
+                        <td>
+                            <span class="badge {{ 'bg-secondary' if p.command == 'Sleep' else 'bg-primary' }}">{{ p.command }}</span>
+                        </td>
+                        <td class="text-end font-monospace">
+                            <span class="badge {{ 'bg-danger' if p.time >= 10 else ('bg-warning text-dark' if p.time >= 2 else 'bg-success') }}">{{ p.time }}s</span>
+                        </td>
+                        <td class="small text-muted">{{ p.state or '-' }}</td>
+                        <td style="max-width: 340px;">
+                            {% if p.info %}
+                                <code class="d-inline-block text-truncate align-middle" style="max-width: 280px; cursor: pointer;" title="Click to inspect full SQL"
+                                      data-sql="{{ p.info }}" data-id="{{ p.id }}" onclick="openSqlModal(this.dataset.id, this.dataset.sql)">{{ p.info }}</code>
+                            {% else %}
+                                <span class="text-muted">-</span>
+                            {% endif %}
+                        </td>
+                        <td class="text-end pe-3 text-nowrap">
+                            {% if p.killable %}
+                            <button type="button" class="btn btn-xs btn-outline-warning py-0 px-2" onclick="killMysqlThread({{ p.id }}, 'query')" title="Cancel running query (KILL QUERY)">
+                                Kill Query
+                            </button>
+                            <button type="button" class="btn btn-xs btn-outline-danger py-0 px-2" onclick="killMysqlThread({{ p.id }}, 'connection')" title="Terminate connection (KILL)">
+                                Kill Conn
+                            </button>
+                            {% else %}
+                            <span class="text-muted small">System</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% else %}
+                    <tr>
+                        <td colspan="9" class="text-center py-4 text-muted">
+                            {% if live_data.online %}No MySQL connections matched.{% else %}MySQL / MariaDB server is offline.{% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- Full SQL Query Modal -->
+<div class="modal fade" id="sqlInspectModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="sqlInspectTitle">SQL Query</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body bg-dark text-light p-0">
+                <pre id="sqlInspectBody" class="p-3 mb-0 small" style="max-height: 60vh; overflow-y: auto; white-space: pre-wrap; word-break: break-word;"></pre>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+const CSRF_TOKEN = "{{ csrf_token() }}";
+let _liveTimer = null;
+
+function escLive(s) {
+    return String(s ?? '').replace(/[&<>"']/g, ch => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[ch]));
+}
+
+function openSqlModal(id, sqlText) {
+    document.getElementById('sqlInspectTitle').textContent = `Thread #${id} SQL`;
+    document.getElementById('sqlInspectBody').textContent = sqlText || '';
+    new bootstrap.Modal(document.getElementById('sqlInspectModal')).show();
+}
+
+function applyLiveFilter() {
+    const term = (document.getElementById('liveSearchInput').value || '').trim().toLowerCase();
+    document.querySelectorAll('.live-proc-row').forEach(row => {
+        row.style.display = (!term || (row.dataset.search || '').includes(term)) ? '' : 'none';
+    });
+}
+
+async function fetchLiveProcesslist() {
+    const hideSleep = document.getElementById('hideSleepToggle').checked;
+    try {
+        const res = await fetch(`/api/databases/live?sleep=${hideSleep ? '0' : '1'}`);
+        const payload = await res.json();
+        if (!payload.success || !payload.data) return;
+        const d = payload.data;
+        const s = d.summary || {};
+
+        document.getElementById('liveConnCount').innerHTML = d.online
+            ? `${escLive(s.threads_connected)}${s.max_connections ? ` <small class="text-muted fw-normal fs-6">/ ${escLive(s.max_connections)}</small>` : ''}`
+            : 'Offline';
+        document.getElementById('liveActiveCount').textContent = d.online ? s.active_queries : '--';
+        document.getElementById('liveSlowCount').textContent = d.online ? s.slow_queries : '--';
+        document.getElementById('liveQpsUptime').innerHTML = d.online
+            ? `${escLive(s.queries_per_sec)} <small class="text-muted fw-normal fs-6">&middot; ${escLive(s.uptime_human)}</small>`
+            : '--';
+
+        document.getElementById('liveByUserWrap').innerHTML = (d.by_user || []).length
+            ? d.by_user.map(i => `<span class="badge bg-light text-dark border me-1 mb-1">${escLive(i.name)}: <strong>${escLive(i.count)}</strong></span>`).join('')
+            : '<span class="text-muted small">No active connections.</span>';
+
+        document.getElementById('liveByDbWrap').innerHTML = (d.by_db || []).length
+            ? d.by_db.map(i => `<span class="badge bg-light text-dark border me-1 mb-1">${escLive(i.name)}: <strong>${escLive(i.count)}</strong></span>`).join('')
+            : '<span class="text-muted small">No database-bound connections.</span>';
+
+        const tbody = document.getElementById('liveProcBody');
+        if (!(d.processes || []).length) {
+            tbody.innerHTML = `<tr><td colspan="9" class="text-center py-4 text-muted">${d.online ? 'No MySQL connections matched.' : 'MySQL / MariaDB server is offline.'}</td></tr>`;
+        } else {
+            tbody.innerHTML = d.processes.map(p => {
+                const searchStr = `${p.user} ${p.db} ${p.host} ${p.state} ${p.info}`.toLowerCase();
+                const cmdCls = p.command === 'Sleep' ? 'bg-secondary' : 'bg-primary';
+                const timeCls = p.time >= 10 ? 'bg-danger' : (p.time >= 2 ? 'bg-warning text-dark' : 'bg-success');
+                const sqlCell = p.info
+                    ? `<code class="d-inline-block text-truncate align-middle" style="max-width: 280px; cursor: pointer;" title="Click to inspect full SQL" data-id="${escLive(p.id)}" data-sql="${escLive(p.info)}" onclick="openSqlModal(this.dataset.id, this.dataset.sql)">${escLive(p.info)}</code>`
+                    : '<span class="text-muted">-</span>';
+                const actions = p.killable
+                    ? `<button type="button" class="btn btn-xs btn-outline-warning py-0 px-2" onclick="killMysqlThread(${Number(p.id)}, 'query')">Kill Query</button> `
+                      + `<button type="button" class="btn btn-xs btn-outline-danger py-0 px-2" onclick="killMysqlThread(${Number(p.id)}, 'connection')">Kill Conn</button>`
+                    : '<span class="text-muted small">System</span>';
+                return `<tr class="live-proc-row" data-search="${escLive(searchStr)}">
+                    <td class="ps-3 font-monospace fw-bold">${escLive(p.id)}</td>
+                    <td class="font-monospace">${escLive(p.user)}</td>
+                    <td class="text-muted small">${escLive(p.host)}</td>
+                    <td><span class="badge bg-light text-dark border">${escLive(p.db)}</span></td>
+                    <td><span class="badge ${cmdCls}">${escLive(p.command)}</span></td>
+                    <td class="text-end font-monospace"><span class="badge ${timeCls}">${escLive(p.time)}s</span></td>
+                    <td class="small text-muted">${escLive(p.state || '-')}</td>
+                    <td style="max-width: 340px;">${sqlCell}</td>
+                    <td class="text-end pe-3 text-nowrap">${actions}</td>
+                </tr>`;
+            }).join('');
+            applyLiveFilter();
+        }
+        document.getElementById('liveLastUpdated').textContent = 'Updated ' + new Date().toLocaleTimeString();
+    } catch (e) { }
+}
+
+async function killMysqlThread(id, mode) {
+    const label = mode === 'query' ? `Cancel active query on thread #${id}?` : `Terminate MySQL connection #${id}?`;
+    if (!confirm(label)) return;
+    const alertEl = document.getElementById('liveActionAlert');
+    try {
+        const res = await fetch("{{ url_for('databases.api_databases_kill') }}", {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
+            body: JSON.stringify({ process_id: id, mode })
+        });
+        const data = await res.json();
+        alertEl.className = `alert alert-${data.success ? 'success' : 'danger'} m-3 mb-0 py-2 small`;
+        alertEl.textContent = data.message || '';
+        fetchLiveProcesslist();
+    } catch (err) {
+        alertEl.className = 'alert alert-danger m-3 mb-0 py-2 small';
+        alertEl.textContent = 'Failed: ' + err.message;
+    }
+}
+
+function updateLiveRefreshTimer() {
+    if (_liveTimer) clearInterval(_liveTimer);
+    const ms = parseInt(document.getElementById('refreshIntervalSelect').value || '0', 10);
+    if (ms > 0) {
+        _liveTimer = setInterval(fetchLiveProcesslist, ms);
+    }
+}
+
+updateLiveRefreshTimer();
+</script>
+{% endblock %}
+

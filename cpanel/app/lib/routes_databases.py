@@ -1,7 +1,7 @@
 import os
 import re
 import uuid
-from flask import Blueprint, render_template, request, redirect, url_for, session, flash, jsonify
+from flask import Blueprint, render_template, request, redirect, url_for, session, flash, jsonify, send_file
 from auth import login_required
 from security_mgr import validate_input
 
@@ -33,6 +33,9 @@ from database_mgr import (
     set_db_slowlog_enabled,
     read_db_slowlog,
     clear_db_slowlog,
+    resolve_db_slowlog_download_path,
+    get_mysql_live_processlist,
+    kill_mysql_process,
 )
 
 from mongodb_mgr import (check_mongodb_installed, install_mongodb, get_databases as get_mongo_dbs,
@@ -199,10 +202,36 @@ def databases():
             success, message = delete_mysql_user(db_user, host, role=role, username=username)
             flash(message, 'success' if success else 'danger')
 
-        elif action == 'save_mysql_slowlog_global':
+        return redirect(url_for('databases.databases'))
+
+    db_details = get_database_details(role, username)
+    existing_users = get_all_mysql_users(role, username)
+    all_users = get_all_users_details(role, username)
+    all_dbs = [db['name'] for db in db_details]
+    home_sql_files = list_importable_home_files(username) if (role == 'user' and username) else []
+    return render_template(
+        'databases.html',
+        db_details=db_details,
+        existing_users=existing_users,
+        all_users=all_users,
+        all_dbs=all_dbs,
+        home_sql_files=home_sql_files,
+        user_prefix=f"{username}_" if (role == 'user' and username) else "",
+    )
+
+
+@databases_bp.route('/databases/slow-logs', methods=['GET', 'POST'])
+@login_required
+def databases_slow_logs():
+    role = session.get('role')
+    username = session.get('username')
+
+    if request.method == 'POST':
+        action = request.form.get('action')
+        if action == 'save_mysql_slowlog_global':
             if role != 'admin':
                 flash("Access denied. Only the root user can configure global MySQL slow query logging.", "danger")
-                return redirect(url_for('databases.databases'))
+                return redirect(url_for('databases.databases_slow_logs'))
             enabled = request.form.get('slow_query_log') == '1'
             lqt = request.form.get('long_query_time', '2').strip()
             not_idx = request.form.get('log_queries_not_using_indexes') == '1'
@@ -212,14 +241,14 @@ def databases():
         elif action == 'sync_mysql_slowlogs':
             if role != 'admin':
                 flash("Access denied.", "danger")
-                return redirect(url_for('databases.databases'))
-            ok, count, message = sync_mysql_slow_logs()
+                return redirect(url_for('databases.databases_slow_logs'))
+            ok, _, message = sync_mysql_slow_logs()
             flash(message, 'success' if ok else 'danger')
 
         elif action == 'clear_mysql_slowlog_global':
             if role != 'admin':
                 flash("Access denied.", "danger")
-                return redirect(url_for('databases.databases'))
+                return redirect(url_for('databases.databases_slow_logs'))
             ok, message = clear_global_mysql_slowlog()
             flash(message, 'success' if ok else 'danger')
 
@@ -229,7 +258,7 @@ def databases():
             v, e = validate_input(db_name, 'db_name')
             if not v:
                 flash(f"Validation failed: {e}", "danger")
-                return redirect(url_for('databases.databases'))
+                return redirect(url_for('databases.databases_slow_logs'))
             ok, message = set_db_slowlog_enabled(db_name, enabled, role=role, username=username)
             flash(message, 'success' if ok else 'danger')
 
@@ -238,31 +267,71 @@ def databases():
             v, e = validate_input(db_name, 'db_name')
             if not v:
                 flash(f"Validation failed: {e}", "danger")
-                return redirect(url_for('databases.databases'))
+                return redirect(url_for('databases.databases_slow_logs'))
             ok, message = clear_db_slowlog(db_name, role=role, username=username)
             flash(message, 'success' if ok else 'danger')
 
-        return redirect(url_for('databases.databases'))
+        return redirect(url_for('databases.databases_slow_logs'))
 
-    db_details = get_database_details(role, username)
-    existing_users = get_all_mysql_users(role, username)
-    all_users = get_all_users_details(role, username)
-    all_dbs = [db['name'] for db in db_details]
-    home_sql_files = list_importable_home_files(username) if (role == 'user' and username) else []
     mysql_slow_global = get_mysql_slowlog_global_status()
     mysql_slow_dbs = get_mysql_slowlog_db_list(role=role, username=username)
     return render_template(
-        'databases.html',
-        db_details=db_details,
-        existing_users=existing_users,
-        all_users=all_users,
-        all_dbs=all_dbs,
-        home_sql_files=home_sql_files,
-        user_prefix=f"{username}_" if (role == 'user' and username) else "",
+        'databases_slowlogs.html',
         is_admin=(role == 'admin'),
         mysql_slow_global=mysql_slow_global,
         mysql_slow_dbs=mysql_slow_dbs,
     )
+
+
+@databases_bp.route('/databases/slow-logs/download/<db_name>')
+@login_required
+def databases_slowlog_download(db_name):
+    role = session.get('role')
+    username = session.get('username')
+    v, e = validate_input(db_name, 'db_name')
+    if not v:
+        flash(f"Validation failed: {e}", "danger")
+        return redirect(url_for('databases.databases_slow_logs'))
+    ok, log_path, msg = resolve_db_slowlog_download_path(db_name, role=role, username=username)
+    if not ok:
+        flash(msg, "danger")
+        return redirect(url_for('databases.databases_slow_logs'))
+    return send_file(log_path, as_attachment=True, download_name=os.path.basename(log_path))
+
+
+@databases_bp.route('/databases/live')
+@login_required
+def databases_live():
+    role = session.get('role')
+    username = session.get('username')
+    live_data = get_mysql_live_processlist(role=role, username=username, include_sleep=True)
+    return render_template(
+        'databases_live.html',
+        is_admin=(role == 'admin'),
+        live_data=live_data,
+    )
+
+
+@databases_bp.route('/api/databases/live')
+@login_required
+def api_databases_live():
+    role = session.get('role')
+    username = session.get('username')
+    include_sleep = request.args.get('sleep', '1') != '0'
+    live_data = get_mysql_live_processlist(role=role, username=username, include_sleep=include_sleep)
+    return jsonify({'success': True, 'data': live_data})
+
+
+@databases_bp.route('/api/databases/kill', methods=['POST'])
+@login_required
+def api_databases_kill():
+    role = session.get('role')
+    username = session.get('username')
+    data = request.get_json(silent=True) or request.form
+    process_id = data.get('process_id')
+    mode = (data.get('mode') or 'query').strip()
+    ok, message = kill_mysql_process(process_id, mode=mode, role=role, username=username)
+    return jsonify({'success': ok, 'message': message}), (200 if ok else 400)
 
 
 @databases_bp.route('/api/databases/slowlog')
