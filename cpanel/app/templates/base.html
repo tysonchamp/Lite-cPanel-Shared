@@ -433,6 +433,9 @@
         <a href="{{ url_for('admin.admin_isolation') }}" class="{{ 'active' if ep == 'admin.admin_isolation' else '' }}">
             <i class="fas fa-user-lock text-success"></i> User Isolation
         </a>
+        <a href="{{ url_for('admin.admin_security') }}" class="{{ 'active' if ep == 'admin.admin_security' else '' }}">
+            <i class="fas fa-user-shield text-danger"></i> Login Security
+        </a>
         <a href="{{ url_for('dns.dns_manager', tab='nameservers') }}" class="{{ 'active' if ep.startswith('dns.') and active_tab_arg == 'nameservers' else '' }}">
             <i class="fas fa-sitemap text-info"></i> Nameservers (NS)
         </a>

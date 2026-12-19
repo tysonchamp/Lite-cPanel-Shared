@@ -119,6 +119,42 @@ app.register_blueprint(cicd_bp)
 app.register_blueprint(migration_bp)
 csrf.exempt(git_webhook_api)
 
+# --- Brute-Force Ban & Admin IP Allowlist Guard ---
+from flask import request as _flask_request, session as _flask_session, jsonify as _flask_jsonify
+from markupsafe import escape as _html_escape
+import login_security_mgr as _login_sec_mgr
+
+@app.before_request
+def _enforce_panel_ip_security():
+    path = _flask_request.path or ""
+    if path.startswith("/static/") or path.startswith("/api/webhook/"):
+        return None
+    try:
+        client_ip = _login_sec_mgr.get_client_ip(_flask_request)
+        if _login_sec_mgr.is_ip_banned(client_ip):
+            _flask_session.clear()
+            msg = f"Access denied: IP {client_ip} is currently banned."
+            if _flask_request.path.startswith("/api/") or _flask_request.is_json:
+                return _flask_jsonify({"success": False, "message": msg}), 403
+            return f"<h3>403 Forbidden</h3><p>{_html_escape(msg)}</p>", 403
+
+        if _flask_session.get("logged_in") and _flask_session.get("role") == "admin":
+            if not _login_sec_mgr.check_admin_ip_allowed(client_ip):
+                _flask_session.clear()
+                msg = f"Admin access denied: IP {client_ip} is not in the IP allowlist."
+                if _flask_request.path.startswith("/api/") or _flask_request.is_json:
+                    return _flask_jsonify({"success": False, "message": msg}), 403
+                return f"<h3>403 Forbidden</h3><p>{_html_escape(msg)}</p>", 403
+        elif path != "/login":
+            allowed, msg, _ = _login_sec_mgr.check_access_before_login(client_ip)
+            if not allowed:
+                if _flask_request.path.startswith("/api/") or _flask_request.is_json:
+                    return _flask_jsonify({"success": False, "message": msg}), 403
+                return f"<h3>403 Forbidden</h3><p>{_html_escape(msg)}</p>", 403
+    except Exception:
+        pass
+    return None
+
 if __name__ == '__main__':
     # Run on all interfaces, port 2083
     app.run(host='0.0.0.0', port=2083, debug=True)

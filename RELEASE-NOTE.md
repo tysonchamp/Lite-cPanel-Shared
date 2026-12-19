@@ -1,5 +1,12 @@
 # Updates:
 
+## 20.12.2026 (Brute-Force Protection, Login Audit Log & Admin IP Allowlist)
+
+- **Brute-Force Protection, Login Audit Log & IP Restrictions (`login_security_mgr.py`, `routes_auth.py`, `routes_admin.py`, `cpanel.py`, `admin_security.html`, `base.html`)**:
+  - Added SQLite-backed `login_security_mgr.py` (stored outside Git at `/var/lib/lite-cpanel/login_security.db`) tracking `login_success`, `login_failed`, `login_blocked_ban`, `login_blocked_allowlist`, `auto_ban`, `manual_ban`, `manual_unban`, and `logout` events with retention pruning.
+  - Added automatic brute-force detection and banning (`max_attempts`, `window_minutes`, `ban_duration_minutes`, `0` = permanent), optional CSF firewall sync (`csf -td / -d / -tr / -dr`), and Fail2ban-compatible logging to `/var/log/lite-cpanel-auth.log` with ready-to-copy filter/jail configs.
+  - Added optional IP/CIDR allowlist enforcement (`admin_only` or `all_panel` excluding `/static/` and `/api/webhook/`) with anti-lockout checks blocking edits that would lock out the active admin IP, strict `ipaddress` validation, configurable `trust_proxy_headers` (default `False` to prevent spoofing on direct `:2083` access), and a 4-tab `/admin/security` management page linked under **Server Admin → Login Security**.
+
 ## 19.12.2026 (OS Updates Dashboard Card & Live APT Package Manager)
 
 - **Admin Dashboard Resource Overview Tiles (`routes_dashboard.py`, `dashboard.html`)**:

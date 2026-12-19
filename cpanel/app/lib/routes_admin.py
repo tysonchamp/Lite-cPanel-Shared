@@ -224,3 +224,96 @@ def admin_isolation():
 
     overview = isolation_mgr.get_isolation_overview()
     return render_template('admin_isolation.html', overview=overview)
+
+
+@admin_bp.route('/admin/security', methods=['GET', 'POST'])
+@login_required
+@admin_required
+def admin_security():
+    import login_security_mgr
+
+    client_ip = login_security_mgr.get_client_ip(request)
+    actor = session.get('username') or 'admin'
+
+    if request.method == 'POST':
+        action = (request.form.get('action') or '').strip()
+        active_tab = (request.form.get('tab') or 'audit').strip()
+        if active_tab not in ('audit', 'bans', 'allowlist', 'settings'):
+            active_tab = 'audit'
+
+        if action == 'ban_ip':
+            ip = (request.form.get('ip') or '').strip()
+            reason = (request.form.get('reason') or 'Manual ban').strip()
+            dur = request.form.get('duration_minutes', '60')
+            ok, msg = login_security_mgr.ban_ip(
+                ip, reason=reason, duration_minutes=dur, source='manual', actor=actor
+            )
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'unban_ip':
+            ip = (request.form.get('ip') or '').strip()
+            ok, msg = login_security_mgr.unban_ip(ip, actor=actor)
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'add_allowlist':
+            entry = (request.form.get('entry') or '').strip()
+            label = (request.form.get('label') or '').strip()
+            ok, msg = login_security_mgr.add_allowlist_entry(entry, label=label, added_by=actor)
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'remove_allowlist':
+            entry = (request.form.get('entry') or '').strip()
+            ok, msg = login_security_mgr.remove_allowlist_entry(entry, current_admin_ip=client_ip)
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'toggle_allowlist_enforcement':
+            enable = request.form.get('admin_ip_allowlist_enabled') == '1'
+            ok, msg = login_security_mgr.save_settings(
+                {'admin_ip_allowlist_enabled': enable}, current_admin_ip=client_ip
+            )
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'save_settings':
+            payload = {
+                'brute_force_enabled': request.form.get('brute_force_enabled') == '1',
+                'max_attempts': request.form.get('max_attempts', 5),
+                'window_minutes': request.form.get('window_minutes', 15),
+                'ban_duration_minutes': request.form.get('ban_duration_minutes', 60),
+                'csf_ban_enabled': request.form.get('csf_ban_enabled') == '1',
+                'fail2ban_log_enabled': request.form.get('fail2ban_log_enabled') == '1',
+                'admin_ip_allowlist_enabled': request.form.get('admin_ip_allowlist_enabled') == '1',
+                'allowlist_scope': request.form.get('allowlist_scope', 'admin_only'),
+                'trust_proxy_headers': request.form.get('trust_proxy_headers') == '1',
+                'auto_whitelist_on_login': request.form.get('auto_whitelist_on_login') == '1',
+                'retention_days': request.form.get('retention_days', 90),
+            }
+            ok, msg = login_security_mgr.save_settings(payload, current_admin_ip=client_ip)
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'clear_logs':
+            days_raw = (request.form.get('older_than_days') or '').strip()
+            days = int(days_raw) if days_raw.isdigit() else None
+            ok, msg = login_security_mgr.clear_audit_logs(older_than_days=days)
+            flash(msg, 'success' if ok else 'danger')
+
+        return redirect(url_for('admin.admin_security', tab=active_tab))
+
+    active_tab = (request.args.get('tab') or 'audit').strip()
+    if active_tab not in ('audit', 'bans', 'allowlist', 'settings'):
+        active_tab = 'audit'
+
+    event_filter = (request.args.get('event') or 'all').strip()
+    search = (request.args.get('q') or '').strip()
+
+    settings = login_security_mgr.get_settings()
+    allowlist = login_security_mgr.get_allowlist_entries()
+    current_ip_allowed = login_security_mgr.is_ip_in_allowlist(client_ip, [r['entry'] for r in allowlist])
+
+    return render_template(
+        'admin_security.html',
+        active_tab=active_tab,
+        client_ip=client_ip,
+        current_ip_allowed=current_ip_allowed,
+        summary=login_security_mgr.get_security_summary(),
+        settings=settings,
+        audit_logs=login_security_mgr.get_audit_logs(limit=200, event_filter=event_filter, search=search),
+        event_filter=event_filter,
+        search=search,
+        banned_ips=login_security_mgr.get_banned_ips(),
+        allowlist=allowlist,
+        fail2ban_snippets=login_security_mgr.get_fail2ban_snippets(),
+    )

@@ -2,51 +2,66 @@ from flask import Blueprint, render_template, request, redirect, url_for, sessio
 from auth import check_system_password, change_system_password, login_required
 from hosting_mgr import get_users
 from ftp_mgr import change_ftp_password, pure_ftp_user_exists, check_pureftpd_installed
-import subprocess
+import login_security_mgr
 import logging
 
 auth_bp = Blueprint('auth', __name__)
 
 auth_logger = logging.getLogger('cpanel_auth')
 
+
 def log_auth_failure(username, ip):
     auth_logger.info(f"Failed login attempt for user {username} from {ip}")
+
 
 @auth_bp.route('/login', methods=['GET', 'POST'])
 def login():
     if session.get('logged_in'):
         return redirect(url_for('dashboard.dashboard'))
 
+    client_ip = login_security_mgr.get_client_ip(request)
+    user_agent = request.headers.get('User-Agent', '')
+
     if request.method == 'POST':
-        username = request.form.get('username')
-        password = request.form.get('password')
+        username = (request.form.get('username') or '').strip()
+        password = request.form.get('password') or ''
+
+        allowed, block_msg, block_ev = login_security_mgr.check_access_before_login(client_ip)
+        if not allowed:
+            login_security_mgr.record_login_event(
+                block_ev or 'login_blocked_ban',
+                username,
+                client_ip,
+                user_agent=user_agent,
+                detail=block_msg,
+            )
+            flash(block_msg, 'danger')
+            return render_template('login.html'), 403
 
         if check_system_password(username, password):
-            # Auto-Whitelist IP in CSF (Temporary Allow for 1 Hour)
-            try:
-                # Robust IP detection
-                user_ip = request.headers.get('CF-Connecting-IP') or \
-                          request.headers.get('X-Real-IP') or \
-                          request.headers.get('X-Forwarded-For', request.remote_addr).split(',')[0].strip()
-                
-                # Run CSF and log result for debugging
-                res = subprocess.run(['/usr/sbin/csf', '-ta', user_ip, '3600', f'cPanel Login: {username}'], capture_output=True, text=True)
-                with open('/tmp/csf_debug.log', 'a') as f:
-                    f.write(f"Login OK: User={username} | IP={user_ip} | Exit={res.returncode} | Out={res.stdout} | Err={res.stderr}\n")
-            except Exception as e:
-                with open('/tmp/csf_debug.log', 'a') as f:
-                    f.write(f"Login Error: {str(e)}\n")
+            # Determine role before checking admin-only IP allowlist
+            users_db = get_users()
+            role = 'user' if username in users_db else 'admin'
+
+            if role == 'admin' and not login_security_mgr.check_admin_ip_allowed(client_ip):
+                msg = f"Admin login denied: IP {client_ip} is not in the Admin IP allowlist."
+                login_security_mgr.record_login_event(
+                    'login_blocked_allowlist',
+                    username,
+                    client_ip,
+                    user_agent=user_agent,
+                    role=role,
+                    detail=msg,
+                )
+                flash(msg, 'danger')
+                return render_template('login.html'), 403
+
+            login_security_mgr.handle_successful_login(username, client_ip, role, user_agent=user_agent)
 
             session['logged_in'] = True
             session['username'] = username
-            
-            # Determine role
-            users_db = get_users()
-            if username in users_db:
-                session['role'] = 'user'
-            else:
-                session['role'] = 'admin'
-                
+            session['role'] = role
+
             flash('Logged in successfully!', 'success')
 
             # Prevent open redirects
@@ -55,14 +70,29 @@ def login():
                 next_page = url_for('dashboard.dashboard')
             return redirect(next_page)
         else:
-            # Capture real IP even if behind proxy
-            user_ip = request.headers.get('X-Forwarded-For', request.remote_addr).split(',')[0].strip()
-            log_auth_failure(username, user_ip)
-            flash('Invalid username or password', 'danger')
+            log_auth_failure(username, client_ip)
+            auto_banned, ban_msg = login_security_mgr.handle_failed_login(username, client_ip, user_agent=user_agent)
+            if auto_banned and ban_msg:
+                flash('Too many failed login attempts. Your IP has been temporarily banned.', 'danger')
+            else:
+                flash('Invalid username or password', 'danger')
     return render_template('login.html')
+
 
 @auth_bp.route('/logout')
 def logout():
+    if session.get('logged_in'):
+        try:
+            login_security_mgr.record_login_event(
+                'logout',
+                session.get('username') or '',
+                login_security_mgr.get_client_ip(request),
+                user_agent=request.headers.get('User-Agent', ''),
+                role=session.get('role') or '',
+                detail='Logged out',
+            )
+        except Exception:
+            pass
     session.pop('logged_in', None)
     session.pop('username', None)
     session.pop('role', None)

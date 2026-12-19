@@ -8,7 +8,7 @@ A roadmap of planned enhancements and feature ideas for **Lite cPanel**.
 
 ## 1. Security & Access Control
 - [ ] **Two-Factor Authentication (2FA / TOTP)** — Authenticator-app 2FA for `admin` and shared user logins, plus one-time recovery codes.
-- [ ] **Brute-Force Protection, Login Audit Log & IP Restrictions** — Track failed and successful panel logins, auto-ban repeat offenders (integrated with CSF / Fail2ban), and add optional IP allowlisting for the Admin panel (`:2083`).
+- [x] **Brute-Force Protection, Login Audit Log & IP Restrictions** — Implemented in `/admin/security` (`login_security_mgr.py`): tracks failed/successful logins, auto-bans repeat offenders (with optional CSF sync & Fail2ban auth log), and enforces an optional anti-lockout IP allowlist for Admin / `:2083`.
 - [ ] **SSH Key Manager & Per-User SSH Controls** — Upload/manage SSH public keys, toggle shell access per account, and view active SSH sessions.
 - [ ] **Admin & User Activity Audit Trail** — Record sensitive actions (user created/deleted, DB dropped, backup restored, `php.ini` updated, server reboot triggered) with actor, IP, and timestamp.
 
