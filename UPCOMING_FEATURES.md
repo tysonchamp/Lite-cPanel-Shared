@@ -32,10 +32,10 @@ A roadmap of planned enhancements and feature ideas for **Lite cPanel**.
 - [ ] **Database Auto-Maintenance & Slow Query Digest** — Scheduled/manual `OPTIMIZE TABLE`, table repair, and aggregated summaries of top repeated slow queries across databases.
 
 ## 5. Operational Polish
-- [ ] **Scheduled Security Auto-Updates & Maintenance Windows** — Optional unattended security upgrades with notification summaries and configurable reboot windows.
-- [ ] **Live Log Streaming & Search** — Real-time tail and search/filter across Nginx, Apache, PHP-FPM error/slow logs, MySQL error logs, and `journalctl` output for `lite-php-fpm-*` and `lite-nextjs-*` units.
-- [ ] **Multi-Server / Cluster Mode** — Manage multiple Lite cPanel nodes from a single dashboard, building on the existing SSH migration layer.
-- [ ] **Dark Mode & White-Label Branding** — Theme toggle plus customizable logo, panel name, login banner, and accent colors.
+- [x] **Scheduled Security Auto-Updates & Maintenance Windows** — Implemented on `/server-updates` (`run_os_autoupdate.py` + `os_updates_mgr.py`): unattended security/kernel cron updates, maintenance reboot window, and Telegram/SMTP email summaries.
+- [x] **Live Log Streaming & Search** — Implemented at `/admin/logs` (`logs_mgr.py`, `live_logs.html`): real-time tail, search highlighting, level filtering, and download across Nginx, Apache, MySQL, PHP-FPM, Panel logs, and `journalctl` for `lite-php-fpm-*` / `lite-nextjs-*`.
+- [x] **Multi-Server / Cluster Mode** — Implemented at `/admin/cluster` (`cluster_mgr.py`, `admin_cluster.html`): fleet health overview, SSH key/password node management, and remote service/APT actions reusing the migration Ed25519 key.
+- [x] **Dark Mode & White-Label Branding** — Implemented at `/admin/branding` (`branding_mgr.py`, `admin_branding.html`): Sun/Moon dark mode toggle (zero-flash + `localStorage`), custom panel name, PNG/JPEG/WEBP logo upload, login banner, footer text, and accent color picker.
 
 ---
 

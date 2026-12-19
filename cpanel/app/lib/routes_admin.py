@@ -317,3 +317,115 @@ def admin_security():
         allowlist=allowlist,
         fail2ban_snippets=login_security_mgr.get_fail2ban_snippets(),
     )
+
+
+@admin_bp.route('/admin/cluster', methods=['GET', 'POST'])
+@login_required
+@admin_required
+def admin_cluster():
+    import cluster_mgr
+
+    if request.method == 'POST':
+        action = (request.form.get('action') or '').strip()
+        if action == 'add_node':
+            auth_type = (request.form.get('auth_type') or 'migration_key').strip()
+            secret = request.form.get('ssh_password', '') if auth_type == 'password' else (
+                request.form.get('custom_key', '') if auth_type == 'custom_key' else ''
+            )
+            ok, msg = cluster_mgr.add_node(
+                name=request.form.get('name'),
+                host=request.form.get('host'),
+                ssh_port=request.form.get('ssh_port', 22),
+                ssh_user=request.form.get('ssh_user', 'root'),
+                panel_port=request.form.get('panel_port', 2083),
+                auth_type=auth_type,
+                secret=secret,
+                tags=request.form.get('tags', ''),
+            )
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'delete_node':
+            ok, msg = cluster_mgr.delete_node(request.form.get('node_id'))
+            flash(msg, 'success' if ok else 'danger')
+        return redirect(url_for('admin.admin_cluster'))
+
+    nodes = cluster_mgr.list_nodes()
+    local_metrics = cluster_mgr.get_local_node_metrics()
+    _, pubkey_path = cluster_mgr.get_migration_pubkey_info()
+    pubkey_text = ''
+    if os.path.isfile(pubkey_path):
+        try:
+            with open(pubkey_path, 'r', encoding='utf-8') as f:
+                pubkey_text = f.read().strip()
+        except OSError:
+            pass
+
+    online_count = 1 + sum(1 for n in nodes if n.get('last_status') == 'online')
+    offline_count = sum(1 for n in nodes if n.get('last_status') == 'offline')
+    total_users = local_metrics.get('users', 0) + sum((n.get('metrics') or {}).get('users', 0) for n in nodes)
+    total_pending = local_metrics.get('pending_updates', 0) + sum((n.get('metrics') or {}).get('pending_updates', 0) for n in nodes)
+
+    return render_template(
+        'admin_cluster.html',
+        local_metrics=local_metrics,
+        nodes=nodes,
+        pubkey_text=pubkey_text,
+        fleet_summary={
+            'total_nodes': 1 + len(nodes),
+            'online': online_count,
+            'offline': offline_count,
+            'total_users': total_users,
+            'pending_updates': total_pending,
+        },
+    )
+
+
+@admin_bp.route('/api/admin/cluster/check', methods=['POST'])
+@login_required
+@admin_required
+def api_cluster_check():
+    import cluster_mgr
+    node_id = (request.json or {}).get('node_id') if request.is_json else request.form.get('node_id')
+    ok, err, metrics = cluster_mgr.check_node_health(node_id)
+    return jsonify({'success': ok, 'error': err, 'metrics': metrics}), (200 if ok else 502)
+
+
+@admin_bp.route('/api/admin/cluster/action', methods=['POST'])
+@login_required
+@admin_required
+def api_cluster_action():
+    import cluster_mgr
+    payload = request.get_json(silent=True) if request.is_json else request.form
+    node_id = (payload or {}).get('node_id')
+    action = (payload or {}).get('action')
+    ok, msg = cluster_mgr.run_node_action(node_id, action)
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 400)
+
+
+@admin_bp.route('/admin/branding', methods=['GET', 'POST'])
+@login_required
+@admin_required
+def admin_branding():
+    import branding_mgr
+
+    if request.method == 'POST':
+        action = (request.form.get('action') or 'save').strip()
+        if action == 'reset':
+            ok, msg = branding_mgr.save_branding(branding_mgr.DEFAULT_BRANDING, remove_logo=True)
+            flash('Branding reset to defaults.' if ok else msg, 'success' if ok else 'danger')
+        else:
+            ok, msg = branding_mgr.save_branding(
+                {
+                    'panel_name': request.form.get('panel_name', 'Lite cPanel'),
+                    'login_title': request.form.get('login_title', 'Welcome Back'),
+                    'login_banner': request.form.get('login_banner', ''),
+                    'accent_color': request.form.get('accent_color', '#2563eb'),
+                    'default_theme': request.form.get('default_theme', 'light'),
+                    'footer_text': request.form.get('footer_text', ''),
+                },
+                logo_file=request.files.get('logo_file'),
+                remove_logo=(request.form.get('remove_logo') == '1'),
+            )
+            flash(msg, 'success' if ok else 'danger')
+        return redirect(url_for('admin.admin_branding'))
+
+    return render_template('admin_branding.html', bcfg=branding_mgr.get_branding())

@@ -1,6 +1,17 @@
 # Updates:
 
-## 20.12.2026 (Collapsible Searchable Sidebar, Brute-Force Protection & Admin IP Allowlist)
+## 20.12.2026 (Operational Polish Suite, Collapsible Sidebar & Brute-Force Protection)
+
+- **Scheduled Security Auto-Updates & Notifications (`os_updates_mgr.py`, `run_os_autoupdate.py`, `routes_system.py`, `server_updates.html`)**:
+  - Added unattended scheduled security/kernel APT auto-update configuration synced to root crontab (`# Lite-cPanel OS Security Auto-Update`), optional maintenance-window auto-reboot (`reboot_window_hour`), and Telegram Bot API + SMTP email summaries (with **Send Test Notification** button and secret preservation).
+- **Live Log Streaming & Search (`logs_mgr.py`, `routes_system.py`, `live_logs.html`)**:
+  - Added `/admin/logs` with allowlisted log sources (Nginx, Apache, MySQL error/slow, syslog, PHP-FPM, Auth, Auto-Update, Backup, Migration, Let's Encrypt) plus dynamic `journalctl` units for `lite-php-fpm-*.service` and `lite-nextjs-*.service`.
+  - Supports real-time NDJSON tail streaming (`Start/Stop Live Tail`), search highlighting, level filtering (`All`/`Warnings`/`Errors`), line count selector, auto-scroll, copy, and download.
+- **Multi-Server / Cluster Mode (`cluster_mgr.py`, `routes_admin.py`, `admin_cluster.html`)**:
+  - Added `/admin/cluster` fleet dashboard combining local node metrics with remote Lite cPanel nodes over SSH (reusing the Ed25519 migration key, custom key, or encrypted password via `SSH_ASKPASS`).
+  - Supports remote health probes (OS, uptime, load, RAM/disk, users/domains, service states, pending APT updates) and allowlisted remote actions (`restart_cpanel`, `restart_nginx`, `restart_apache2`, `restart_mariadb`, `restart_isolated_php`, `apt_update`).
+- **Dark Mode & White-Label Branding (`branding_mgr.py`, `cpanel.py`, `routes_admin.py`, `admin_branding.html`, `base.html`, `login.html`)**:
+  - Added header **Dark / Light Mode** toggle with zero-flash persistence (`localStorage` + Bootstrap `data-bs-theme`) and `/admin/branding` white-label settings (panel name, custom PNG/JPEG/WEBP logo verified by magic bytes, login title/banner, footer text, default theme, and accent color picker applied across sidebar, login, and preview).
 
 - **Collapsible Searchable Sidebar Navigation (`base.html`)**:
   - Converted sidebar sections into collapsible accordion groups with animated chevrons, item counts, active-group indicator dots, **Expand All / Collapse All** controls, and `localStorage` persistence (while always keeping the active route's group expanded).

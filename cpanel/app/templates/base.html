@@ -1,15 +1,26 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-bs-theme="{{ branding.default_theme if branding is defined else 'light' }}" data-theme="{{ branding.default_theme if branding is defined else 'light' }}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Lite cPanel</title>
+    <title>{{ branding.panel_name if branding is defined else 'Lite cPanel' }}</title>
     <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script>
+        (function () {
+            try {
+                var saved = localStorage.getItem('litecpanel.theme');
+                var def = {{ (branding.default_theme if branding is defined else 'light') | tojson }};
+                var theme = (saved === 'dark' || saved === 'light') ? saved : def;
+                document.documentElement.setAttribute('data-theme', theme);
+                document.documentElement.setAttribute('data-bs-theme', theme);
+            } catch (e) { }
+        })();
+    </script>
     <style>
         :root {
             --cp-bg: #f3f6fb;
@@ -17,12 +28,60 @@
             --cp-border: #e4eaf3;
             --cp-text: #0f172a;
             --cp-muted: #64748b;
-            --cp-primary: #2563eb;
-            --cp-primary-hover: #1d4ed8;
-            --cp-primary-soft: rgba(37, 99, 235, 0.10);
+            --cp-primary: {{ branding.accent_color if branding is defined else '#2563eb' }};
+            --cp-primary-hover: {{ branding.accent_hover if branding is defined else '#1d4ed8' }};
+            --cp-primary-soft: {{ branding.accent_soft if branding is defined else 'rgba(37, 99, 235, 0.10)' }};
             --cp-sidebar-w: 266px;
             --cp-sidebar-collapsed-w: 74px;
             --cp-radius: 14px;
+        }
+        html[data-theme="dark"] {
+            --cp-bg: #0b1120;
+            --cp-surface: #111827;
+            --cp-border: #1f2937;
+            --cp-text: #f1f5f9;
+            --cp-muted: #94a3b8;
+        }
+        html[data-theme="dark"] body {
+            background-color: var(--cp-bg);
+            color: var(--cp-text);
+        }
+        html[data-theme="dark"] .header {
+            background: rgba(17, 24, 39, 0.92);
+            border-color: var(--cp-border);
+        }
+        html[data-theme="dark"] .card,
+        html[data-theme="dark"] .stat-card,
+        html[data-theme="dark"] .overview-kpi-tile,
+        html[data-theme="dark"] .card-header {
+            background: var(--cp-surface) !important;
+            border-color: var(--cp-border) !important;
+            color: var(--cp-text);
+        }
+        html[data-theme="dark"] .table thead th {
+            background-color: #0f172a !important;
+            color: #94a3b8 !important;
+            border-bottom-color: var(--cp-border) !important;
+        }
+        html[data-theme="dark"] .table > :not(caption) > * > * {
+            border-bottom-color: #1f2937;
+        }
+        html[data-theme="dark"] .user-chip,
+        html[data-theme="dark"] .bg-white,
+        html[data-theme="dark"] .bg-light {
+            background-color: #1e293b !important;
+            color: #e2e8f0 !important;
+            border-color: #334155 !important;
+        }
+        html[data-theme="dark"] .overview-kpi-value,
+        html[data-theme="dark"] .text-dark {
+            color: #f1f5f9 !important;
+        }
+        html[data-theme="dark"] .form-control,
+        html[data-theme="dark"] .form-select {
+            background-color: #0f172a;
+            border-color: #334155;
+            color: #f1f5f9;
         }
 
         body {
@@ -306,10 +365,10 @@
             transform: translateX(1px);
         }
         .sidebar a.active {
-            background: linear-gradient(90deg, rgba(37, 99, 235, 0.92), rgba(59, 130, 246, 0.78));
+            background: linear-gradient(90deg, var(--cp-primary), var(--cp-primary-hover));
             color: #ffffff;
             font-weight: 600;
-            box-shadow: 0 4px 12px rgba(37, 99, 235, 0.30);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
         }
         .sidebar a.active i {
             color: #ffffff !important;
@@ -579,11 +638,15 @@
 
     <nav class="sidebar" id="mainSidebar" aria-label="Main Navigation">
         <div class="sidebar-brand">
-            <a href="{{ url_for('dashboard.dashboard') }}" class="p-0 m-0 bg-transparent shadow-none" title="Lite cPanel Home">
+            <a href="{{ url_for('dashboard.dashboard') }}" class="p-0 m-0 bg-transparent shadow-none" title="{{ branding.panel_name if branding is defined else 'Lite cPanel' }} Home">
                 <span class="sidebar-logo-wrap">
-                    <img src="{{ url_for('static', filename='logo.png') }}" alt="Lite cPanel" style="width: 124px; height: auto; display: block;">
+                    {% if branding is defined and branding.has_custom_logo %}
+                        <img src="{{ url_for('serve_branding_logo', v=branding.updated_at) }}" alt="{{ branding.panel_name }}" style="max-width: 140px; max-height: 44px; display: block;">
+                    {% else %}
+                        <img src="{{ url_for('static', filename='logo.png') }}" alt="{{ branding.panel_name if branding is defined else 'Lite cPanel' }}" style="width: 124px; height: auto; display: block;">
+                    {% endif %}
                 </span>
-                <span class="sidebar-logo-mini">LC</span>
+                <span class="sidebar-logo-mini" style="background: linear-gradient(135deg, var(--cp-primary), var(--cp-primary-hover));">{{ branding.initials if branding is defined else 'LC' }}</span>
             </a>
             <span class="sidebar-role-pill">
                 {% if session.get('role') == 'admin' %}
@@ -717,11 +780,11 @@
         </div>
 
         {% if session.get('role') == 'admin' %}
-        {% set grp_admin_active = ep in ('admin.admin_users', 'admin.admin_plans', 'admin.admin_isolation', 'admin.admin_security', 'system.backups', 'system.firewall', 'system.modsecurity', 'system.terminal', 'system.settings') or ep.startswith('system.server_updates') or ep.startswith('migration.') or (ep.startswith('dns.') and active_tab_arg == 'nameservers') %}
+        {% set grp_admin_active = ep in ('admin.admin_users', 'admin.admin_plans', 'admin.admin_isolation', 'admin.admin_security', 'admin.admin_cluster', 'admin.admin_branding', 'system.backups', 'system.firewall', 'system.modsecurity', 'system.live_logs', 'system.terminal', 'system.settings') or ep.startswith('system.server_updates') or ep.startswith('migration.') or (ep.startswith('dns.') and active_tab_arg == 'nameservers') %}
         <div class="nav-group {% if grp_admin_active %}open has-active{% endif %}" data-group="admin">
             <button type="button" class="nav-group-toggle" onclick="toggleNavGroup(this)">
                 <span class="nav-group-label"><span class="nav-group-active-dot"></span>Server Admin</span>
-                <span class="nav-group-meta"><span class="nav-group-count">12</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
+                <span class="nav-group-meta"><span class="nav-group-count">15</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
             </button>
             <div class="nav-group-items">
                 <a href="{{ url_for('admin.admin_users') }}" class="nav-link-item {{ 'active' if ep == 'admin.admin_users' else '' }}" title="Manage Users" data-label="manage users accounts">
@@ -735,6 +798,15 @@
                 </a>
                 <a href="{{ url_for('admin.admin_security') }}" class="nav-link-item {{ 'active' if ep == 'admin.admin_security' else '' }}" title="Login Security" data-label="login security audit brute force ban allowlist fail2ban">
                     <i class="fas fa-user-shield text-danger"></i> <span class="nav-text">Login Security</span>
+                </a>
+                <a href="{{ url_for('admin.admin_cluster') }}" class="nav-link-item {{ 'active' if ep == 'admin.admin_cluster' else '' }}" title="Cluster Nodes" data-label="multi server cluster fleet nodes ssh">
+                    <i class="fas fa-server text-info"></i> <span class="nav-text">Cluster Nodes</span>
+                </a>
+                <a href="{{ url_for('system.live_logs') }}" class="nav-link-item {{ 'active' if ep == 'system.live_logs' else '' }}" title="Live Logs" data-label="live logs stream tail journalctl nginx apache php mysql">
+                    <i class="fas fa-stream text-primary"></i> <span class="nav-text">Live Logs</span>
+                </a>
+                <a href="{{ url_for('admin.admin_branding') }}" class="nav-link-item {{ 'active' if ep == 'admin.admin_branding' else '' }}" title="Branding & Theme" data-label="white label branding logo color dark mode theme">
+                    <i class="fas fa-palette text-warning"></i> <span class="nav-text">Branding &amp; Theme</span>
                 </a>
                 <a href="{{ url_for('dns.dns_manager', tab='nameservers') }}" class="nav-link-item {{ 'active' if ep.startswith('dns.') and active_tab_arg == 'nameservers' else '' }}" title="Nameservers (NS)" data-label="nameservers ns glue dns">
                     <i class="fas fa-sitemap text-info"></i> <span class="nav-text">Nameservers (NS)</span>
@@ -802,6 +874,9 @@
                         <span class="badge bg-dark-subtle text-dark border" style="font-size: 0.68rem;">Admin</span>
                     {% endif %}
                 </span>
+                <button type="button" class="btn btn-sm btn-outline-secondary" onclick="toggleThemeMode()" id="themeToggleBtn" title="Toggle Dark / Light Mode" aria-label="Toggle Dark Mode">
+                    <i class="fas fa-moon" id="themeToggleIcon"></i>
+                </button>
                 <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#selfChangePasswordModal" title="Change My Password">
                     <i class="fas fa-key me-1"></i>Password
                 </button>
@@ -822,7 +897,11 @@
         {% block content %}{% endblock %}
 
         <footer class="mt-5 text-center text-muted small">
-            &copy; 2026 <a href="https://github.com/tysonchamp/Lite-cPanel" target="_blank" class="text-decoration-none text-secondary fw-bold">Lite cPanel</a>
+            {% if branding is defined and branding.footer_text %}
+                {{ branding.footer_text }}
+            {% else %}
+                &copy; 2026 <a href="https://github.com/tysonchamp/Lite-cPanel" target="_blank" class="text-decoration-none text-secondary fw-bold">Lite cPanel</a>
+            {% endif %}
         </footer>
     </div>
     
@@ -1018,6 +1097,22 @@
         });
     }
 
+    function syncThemeIcon() {
+        const icon = document.getElementById('themeToggleIcon');
+        if (!icon) return;
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        icon.className = isDark ? 'fas fa-sun text-warning' : 'fas fa-moon';
+    }
+
+    function toggleThemeMode() {
+        const cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+        const next = cur === 'dark' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', next);
+        document.documentElement.setAttribute('data-bs-theme', next);
+        try { localStorage.setItem('litecpanel.theme', next); } catch (e) { }
+        syncThemeIcon();
+    }
+
     const SIDEBAR_GROUPS_KEY = 'litecpanel.navOpenGroups';
     const SIDEBAR_COLLAPSED_KEY = 'litecpanel.sidebarCollapsed';
 
@@ -1146,6 +1241,9 @@
             }
         } catch (e) { }
         restoreOpenNavGroups();
+
+        // Sync dark/light mode icon on load
+        syncThemeIcon();
 
         // Keyboard shortcut: '/' focuses menu search, 'Escape' clears it
         document.addEventListener('keydown', function (e) {

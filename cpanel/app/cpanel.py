@@ -74,14 +74,33 @@ def auto_updater_worker():
 updater_thread = threading.Thread(target=auto_updater_worker, daemon=True)
 updater_thread.start()
 
-# --- Custom Filters ---
+# --- Custom Filters & Global Branding Context ---
 import datetime as _dt
+import branding_mgr as _branding_mgr
+from flask import send_file as _flask_send_file
+
 @app.template_filter('datetimeformat')
 def _datetimeformat(ts):
     try:
         return _dt.datetime.fromtimestamp(int(ts)).strftime('%Y-%m-%d %H:%M')
     except Exception:
         return ''
+
+@app.context_processor
+def _inject_branding():
+    try:
+        return {'branding': _branding_mgr.get_branding()}
+    except Exception:
+        return {'branding': dict(_branding_mgr.DEFAULT_BRANDING, accent_hover='#1d4ed8', accent_soft='rgba(37,99,235,0.12)', accent_ring='rgba(37,99,235,0.22)', initials='LC', has_custom_logo=False)}
+
+@app.route('/branding/logo')
+def serve_branding_logo():
+    path, mime = _branding_mgr.get_custom_logo_file()
+    if not path:
+        return ('Not found', 404)
+    resp = _flask_send_file(path, mimetype=mime, max_age=300)
+    resp.headers['X-Content-Type-Options'] = 'nosniff'
+    return resp
 
 # --- Register Blueprints ---
 import sys
