@@ -18,6 +18,9 @@
         <button type="button" class="btn btn-sm btn-outline-primary" id="btnCheckUpdates" onclick="runAptUpdate()">
             <i class="fas fa-sync-alt me-1"></i> Check Updates (<code>apt update</code>)
         </button>
+        <button type="button" class="btn btn-sm btn-outline-danger" id="btnRebootServer" onclick="openRebootModal()">
+            <i class="fas fa-power-off me-1"></i> Reboot Server
+        </button>
     </div>
 </div>
 
@@ -30,7 +33,9 @@
             {% if updates_data.reboot_pkgs %}({{ updates_data.reboot_pkgs | join(', ') }}){% endif %}
         </span>
     </div>
-    <span class="badge bg-warning text-dark border border-warning-subtle">Reboot Pending</span>
+    <button type="button" class="btn btn-sm btn-warning fw-semibold" onclick="openRebootModal()">
+        <i class="fas fa-power-off me-1"></i> Reboot Now
+    </button>
 </div>
 
 <!-- Summary Cards -->
@@ -180,6 +185,35 @@
     </div>
 </div>
 
+<!-- Reboot Server Confirmation Modal -->
+<div class="modal fade" id="rebootServerModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header bg-danger-subtle">
+                <h5 class="modal-title text-danger"><i class="fas fa-power-off me-2"></i>Confirm Server Reboot</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <p class="mb-2">
+                    This will immediately restart the entire server (<strong>{{ os_info.pretty_name }}</strong>).
+                    All hosted websites, databases, SSH sessions, and this control panel will be briefly unavailable while the server reboots.
+                </p>
+                <div class="mb-2">
+                    <label for="rebootConfirmInput" class="form-label small fw-semibold">Type <code>REBOOT</code> to confirm:</label>
+                    <input type="text" class="form-control font-monospace" id="rebootConfirmInput" placeholder="REBOOT" autocomplete="off" oninput="onRebootConfirmInput()">
+                </div>
+                <div id="rebootModalAlert" class="alert d-none mt-2 mb-0 py-2 small"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-danger" id="btnConfirmReboot" disabled onclick="executeServerReboot()">
+                    <i class="fas fa-power-off me-1"></i> Reboot Server Now
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- Confirmation Modal -->
 <div class="modal fade" id="confirmUpgradeModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
@@ -210,6 +244,8 @@
 const CSRF_TOKEN = {{ csrf_token() | tojson }};
 const URL_APT_UPDATE = {{ url_for('system.server_updates_check') | tojson }};
 const URL_APT_UPGRADE = {{ url_for('system.server_updates_upgrade') | tojson }};
+const URL_SERVER_REBOOT = {{ url_for('system.server_updates_reboot') | tojson }};
+const URL_APT_STATUS = {{ url_for('system.server_updates_status') | tojson }};
 
 let osPackages = {{ updates_data.packages | tojson }};
 let osCounts = {{ updates_data.counts | tojson }};
@@ -218,6 +254,7 @@ let selectedPkgNames = new Set();
 let isRunningTask = false;
 let pendingUpgrade = null;
 let confirmModalInstance = null;
+let rebootModalInstance = null;
 
 function escHtml(val) {
     return String(val ?? '').replace(/[&<>"']/g, ch => ({
@@ -283,6 +320,8 @@ function updateCountsUI(counts, checkedAt, rebootRequired, rebootPkgs) {
 function syncActionButtons() {
     document.getElementById('btnSelCount').textContent = selectedPkgNames.size;
     document.getElementById('btnCheckUpdates').disabled = isRunningTask;
+    const rebootBtn = document.getElementById('btnRebootServer');
+    if (rebootBtn) rebootBtn.disabled = isRunningTask;
     document.getElementById('btnUpgradeSecurity').disabled = isRunningTask || (osCounts.security <= 0);
     document.getElementById('btnUpgradeSelected').disabled = isRunningTask || (selectedPkgNames.size <= 0);
     document.getElementById('btnUpgradeAll').disabled = isRunningTask || (osCounts.total <= 0);
@@ -402,6 +441,92 @@ function proceedConfirmedUpgrade() {
             ? 'Upgrading All OS Packages (apt upgrade)'
             : (req.mode === 'security' ? 'Applying Security Updates' : `Updating ${req.packages.length} Package(s)`)
     );
+}
+
+function openRebootModal() {
+    if (isRunningTask) return;
+    const inp = document.getElementById('rebootConfirmInput');
+    const alertEl = document.getElementById('rebootModalAlert');
+    const btn = document.getElementById('btnConfirmReboot');
+    if (inp) inp.value = '';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-power-off me-1"></i> Reboot Server Now';
+    }
+    if (alertEl) {
+        alertEl.className = 'alert d-none mt-2 mb-0 py-2 small';
+        alertEl.textContent = '';
+    }
+    if (!rebootModalInstance) {
+        rebootModalInstance = new bootstrap.Modal(document.getElementById('rebootServerModal'));
+    }
+    rebootModalInstance.show();
+}
+
+function onRebootConfirmInput() {
+    const inp = document.getElementById('rebootConfirmInput');
+    const btn = document.getElementById('btnConfirmReboot');
+    if (btn && inp) {
+        btn.disabled = inp.value.trim().toUpperCase() !== 'REBOOT';
+    }
+}
+
+async function executeServerReboot() {
+    const inp = document.getElementById('rebootConfirmInput');
+    const btn = document.getElementById('btnConfirmReboot');
+    const alertEl = document.getElementById('rebootModalAlert');
+    const confirmText = inp ? inp.value.trim().toUpperCase() : '';
+    if (confirmText !== 'REBOOT') return;
+
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i> Scheduling Reboot...';
+    alertEl.className = 'alert d-none mt-2 mb-0 py-2 small';
+
+    try {
+        const res = await fetch(URL_SERVER_REBOOT, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': CSRF_TOKEN,
+            },
+            body: JSON.stringify({ confirm: 'REBOOT' }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            alertEl.className = 'alert alert-danger mt-2 mb-0 py-2 small';
+            alertEl.textContent = data.message || 'Failed to schedule server reboot.';
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fas fa-power-off me-1"></i> Reboot Server Now';
+            return;
+        }
+        alertEl.className = 'alert alert-warning mt-2 mb-0 py-2 small';
+        alertEl.innerHTML = '<i class="fas fa-sync fa-spin me-1"></i> Server is rebooting now. Waiting for it to come back online...';
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i> Rebooting...';
+
+        // Begin polling once server has had time to initiate reboot
+        setTimeout(pollAfterReboot, 15000);
+    } catch (err) {
+        alertEl.className = 'alert alert-danger mt-2 mb-0 py-2 small';
+        alertEl.textContent = 'Request failed: ' + err.message;
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fas fa-power-off me-1"></i> Reboot Server Now';
+    }
+}
+
+async function pollAfterReboot() {
+    const alertEl = document.getElementById('rebootModalAlert');
+    try {
+        const res = await fetch(URL_APT_STATUS, { cache: 'no-store' });
+        if (res.ok) {
+            if (alertEl) {
+                alertEl.className = 'alert alert-success mt-2 mb-0 py-2 small';
+                alertEl.innerHTML = '<i class="fas fa-check-circle me-1"></i> Server is back online! Reloading...';
+            }
+            setTimeout(() => window.location.reload(), 1200);
+            return;
+        }
+    } catch (e) { }
+    setTimeout(pollAfterReboot, 5000);
 }
 
 function runAptUpdate() {

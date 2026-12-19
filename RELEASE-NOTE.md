@@ -6,6 +6,11 @@
   - Added an **OS Updates (APT)** status card to the Admin System Dashboard showing total available updates, security patch count, reboot-required badge, OS name, last-checked timestamp, an on-demand refresh button (`apt update`), and a direct link to `/server-updates`.
   - Added a dedicated **OS & Package Updates** page (`/server-updates`, admin-only, linked from the Dashboard card and Server Admin sidebar) listing all upgradable APT packages with search, category filters (`Security`, `Kernel`, `Runtime`, `System`), per-package **Update**, **Security Only**, **Update Selected**, and **Upgrade All (`apt upgrade`)** actions.
   - Streams `apt-get update` and `apt-get upgrade` / `--only-upgrade` non-interactively over NDJSON (`POST /server-updates/check`, `POST /server-updates/upgrade`) with a live animated progress bar and scrolling console log viewer (`NEEDRESTART_MODE=l`, `--force-confdef --force-confold`), concurrency locking, package-name validation, and automatic isolated PHP-FPM pool restarts when PHP packages are upgraded.
+  - Added a **Reboot Server** option (`POST /server-updates/reboot`, `trigger_server_reboot()`) in the OS Updates header and Reboot Required banner with a `REBOOT` confirmation modal, active-APT-lock safety guard, delayed detached reboot, and automatic post-reboot reconnect polling.
+
+- **Per-User `lite-php-fpm-<version>-<username>.service` Restart Controls (`isolation_mgr.py`, `routes_admin.py`, `admin_isolation.html`)**:
+  - Added `get_user_php_fpm_services()` and `restart_user_php_fpm_service()` in `isolation_mgr.py` and surfaced each isolated user's `lite-php-fpm-<ver>-<user>.service` unit(s) and live status on `/admin/isolation`.
+  - Added inline per-service restart icons, per-user **Restart FPM** buttons, and a bulk **Restart All Isolated PHP-FPM** action button.
 
 ## 18.12.2026 (Ubuntu 26 / Python 3.14 Compatibility, 4-Tab Backup UI & MySQL Live/Slow Pages)
 

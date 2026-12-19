@@ -467,6 +467,82 @@ def reload_all_user_php_fpm(version=None, restart=False):
     return refreshed
 
 
+def get_user_php_fpm_services(username):
+    """Return isolated `lite-php-fpm-<ver>-<user>.service` units and live statuses for `username`."""
+    if not is_valid_target_username(username):
+        return []
+    token = _safe_service_token(username)
+    pattern = f"lite-php-fpm-*-{token}.service"
+    unit_re = re.compile(rf"^lite-php-fpm-(\d+\.\d+)-{re.escape(token)}\.service$")
+    services = []
+    has_systemctl = bool(shutil.which("systemctl"))
+    for unit_path in sorted(glob.glob(os.path.join(SYSTEMD_UNIT_DIR, pattern))):
+        svc = os.path.basename(unit_path)
+        m = unit_re.match(svc)
+        if not m:
+            continue
+        ver = m.group(1)
+        status = "unknown"
+        if has_systemctl:
+            st = subprocess.run(
+                ["systemctl", "is-active", svc],
+                capture_output=True,
+                text=True,
+                stdin=subprocess.DEVNULL,
+                check=False,
+            )
+            raw_st = (st.stdout or "").strip()
+            status = raw_st if raw_st in ("active", "inactive", "failed", "activating", "deactivating") else "inactive"
+        services.append({
+            "service": svc,
+            "version": ver,
+            "status": status,
+        })
+    return services
+
+
+def restart_user_php_fpm_service(username, version=None):
+    """Restart one or all isolated `lite-php-fpm-<ver>-<user>.service` units for `username`."""
+    if not is_valid_target_username(username):
+        return False, "Invalid username."
+    if version is not None and not re.fullmatch(r"\d+\.\d+", str(version)):
+        return False, f"Invalid PHP version: {version}"
+    if not shutil.which("systemctl"):
+        return False, "systemctl is not available on this host."
+
+    if version:
+        target_units = [get_user_php_service_name(username, str(version))]
+        missing = [u for u in target_units if not os.path.exists(os.path.join(SYSTEMD_UNIT_DIR, u))]
+        if missing:
+            return False, f"Isolated PHP-FPM service not found: {missing[0]}"
+    else:
+        target_units = [s["service"] for s in get_user_php_fpm_services(username)]
+        if not target_units:
+            return False, f"No isolated lite-php-fpm services found for '{username}'."
+
+    restarted = []
+    errors = []
+    for svc in target_units:
+        res = subprocess.run(
+            ["systemctl", "restart", svc],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            check=False,
+            timeout=30,
+        )
+        if res.returncode == 0:
+            restarted.append(svc)
+        else:
+            errors.append(f"{svc}: {(res.stderr or res.stdout or f'exit {res.returncode}').strip()}")
+
+    if errors and not restarted:
+        return False, f"Failed to restart PHP-FPM service(s): {'; '.join(errors)}"
+    if errors:
+        return False, f"Restarted {', '.join(restarted)}, but errors occurred: {'; '.join(errors)}"
+    return True, f"Restarted {', '.join(restarted)} successfully."
+
+
 def get_user_nextjs_service_name(domain):
     """Return the systemd unit name for a sandboxed Next.js domain."""
     return f"lite-nextjs-{_safe_service_token(domain)}.service"
@@ -2062,6 +2138,11 @@ def get_isolation_overview():
     """Return full overview data for the Admin User Isolation dashboard."""
     audit = audit_isolation_readiness()
     settings = get_isolation_settings()
+    for u in audit["users"]:
+        if u.get("isolated"):
+            u["php_services"] = get_user_php_fpm_services(u["username"])
+        else:
+            u["php_services"] = []
     return {
         "host": audit["host"],
         "users": audit["users"],

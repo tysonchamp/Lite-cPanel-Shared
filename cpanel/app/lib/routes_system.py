@@ -8,7 +8,7 @@ import socket
 from cron_mgr import get_cron_jobs, add_cron_job, delete_cron_job, enable_ssl_renewal
 from os_updates_mgr import (get_os_info, load_cached_updates, list_upgradable_packages,
                             get_os_updates_summary, apt_update_stream_generator,
-                            apt_upgrade_stream_generator)
+                            apt_upgrade_stream_generator, trigger_server_reboot)
 from backup_mgr import (get_backup_settings, save_backup_settings, trigger_manual_backup,
                         get_local_backups, delete_local_backup,
                         get_backup_schedule_presets, ALLOWED_BACKUP_CRONS,
@@ -561,3 +561,15 @@ def server_updates_status():
         'summary': get_os_updates_summary(refresh=False),
         'data': cached,
     })
+
+
+@system_bp.route('/server-updates/reboot', methods=['POST'])
+@login_required
+@admin_required
+def server_updates_reboot():
+    payload = request.get_json(silent=True) if request.is_json else request.form
+    confirm = str((payload or {}).get('confirm') or '').strip().upper()
+    if confirm != 'REBOOT':
+        return jsonify({'success': False, 'message': 'Please type REBOOT to confirm server restart.'}), 400
+    ok, msg = trigger_server_reboot(delay_seconds=2)
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 409)

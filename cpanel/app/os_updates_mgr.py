@@ -735,3 +735,38 @@ def apt_upgrade_stream_generator(mode="all", selected_packages=None):
     finally:
         _APT_LOCK.release()
 
+
+def trigger_server_reboot(delay_seconds=2):
+    """
+    Schedule a clean detached server reboot after `delay_seconds` so the HTTP response completes.
+    Refuses to reboot while an APT update/upgrade task holds `_APT_LOCK`.
+    """
+    if _APT_LOCK.locked():
+        return False, "Cannot reboot while an APT update/upgrade task is actively running."
+
+    try:
+        delay = max(1, min(30, int(delay_seconds)))
+    except (TypeError, ValueError):
+        delay = 2
+
+    if shutil.which("systemctl"):
+        cmd = ["bash", "-c", f"sleep {delay} && systemctl reboot"]
+    elif shutil.which("shutdown"):
+        cmd = ["bash", "-c", f"sleep {delay} && shutdown -r now"]
+    elif shutil.which("reboot"):
+        cmd = ["bash", "-c", f"sleep {delay} && reboot"]
+    else:
+        return False, "No reboot command (systemctl/shutdown/reboot) found on this system."
+
+    try:
+        subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        return True, f"Server reboot scheduled in {delay} second(s). Reconnect shortly."
+    except Exception as e:
+        return False, f"Failed to schedule reboot: {str(e)}"
+
