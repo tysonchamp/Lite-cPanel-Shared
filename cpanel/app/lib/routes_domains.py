@@ -267,7 +267,7 @@ def domain_rules():
         return redirect(url_for('domains.domain_rules', domain=owned_domains[0]))
 
     active_tab = (request.values.get('tab') or 'redirects').strip().lower()
-    if active_tab not in ('redirects', 'errors', 'hotlink', 'auth'):
+    if active_tab not in ('redirects', 'errors', 'hotlink', 'auth', 'maintenance'):
         active_tab = 'redirects'
 
     if request.method == 'POST':
@@ -315,6 +315,26 @@ def domain_rules():
                 auth_user=(request.form.get('auth_user') or '').strip() or None,
             )
             flash(msg, 'success' if ok else 'danger')
+        elif action == 'save_maintenance':
+            ok, msg = webrules_mgr.save_maintenance_mode(
+                selected_domain,
+                enabled=(request.form.get('maintenance_enabled') == '1'),
+                message=request.form.get('maintenance_message', ''),
+                retry_after=request.form.get('retry_after', 3600),
+            )
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'toggle_maintenance':
+            cur = webrules_mgr.get_domain_rules(selected_domain)['maintenance']
+            next_en = request.form.get('enable') == '1'
+            ok, msg = webrules_mgr.save_maintenance_mode(
+                selected_domain,
+                enabled=next_en,
+                message=cur.get('message', ''),
+                retry_after=cur.get('retry_after', 3600),
+            )
+            flash(msg, 'success' if ok else 'danger')
+            if request.form.get('return_to') == 'domains':
+                return redirect(url_for('domains.domains'))
         return redirect(url_for('domains.domain_rules', domain=selected_domain, tab=active_tab))
 
     rules = webrules_mgr.get_domain_rules(selected_domain)

@@ -1,6 +1,12 @@
 # Updates:
 
-## 20.12.2026 (Redirect Manager, Error Pages, Hotlink & .htpasswd, Uptime/SSL, Quotas & Polish)
+## 20.12.2026 (Suspend/Maintenance, DB Maintenance & Slow Digest, Web Rules, Uptime/SSL, Quotas & Polish)
+
+- **Account Suspend / Unsuspend & Per-Domain Maintenance Mode (`hosting_mgr.py`, `webrules_mgr.py`, `routes_admin.py`, `routes_auth.py`, `routes_domains.py`, `cpanel.py`, `admin_users.html`, `domains.html`, `domain_rules.html`)**:
+  - Added non-destructive `set_user_suspended()` (`users.suspended` / `suspend_reason`), blocking panel & FTP logins and kicking active sessions while preserving all files/DBs, plus one-click **Suspend / Unsuspend** controls on `/admin/users`.
+  - Added `503` **Account Suspended** & **Per-Domain Maintenance Mode** pages (`tab=maintenance` on `/domains/rules` + shortcut button on `/domains`) that exempt `/.well-known/acme-challenge/` so Let's Encrypt AutoSSL renewals keep working.
+- **Database Auto-Maintenance & Slow Query Digest (`db_maintenance_mgr.py`, `run_db_maintenance.py`, `routes_databases.py`, `databases_maintenance.html`, `base.html`)**:
+  - Added admin-only `/databases/maintenance` with 3 tabs (**Slow Query Digest**, **Optimize & Repair Tables**, **Auto-Maintenance Schedule**), normalizing SQL literals into fingerprints to rank top repeated slow queries and running scheduled/manual `OPTIMIZE`/`ANALYZE`/`REPAIR TABLE` via cron.
 
 - **Redirect Manager, Custom Error Pages, Hotlink Protection & `.htpasswd` (`webrules_mgr.py`, `routes_domains.py`, `domain_rules.html`, `domains.html`, `base.html`)**:
   - Added RBAC-scoped `/domains/rules` (linked per domain on `/domains` and under **Web & Domains → Redirects & Rules**) managing 301/302 redirects, custom 403/404/500/502/503 error pages, hotlink protection, and hashed `.htpasswd` basic-auth directories.

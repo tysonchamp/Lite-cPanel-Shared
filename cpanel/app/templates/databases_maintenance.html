@@ -1,0 +1,193 @@
+{% extends 'base.html' %}
+{% block title %}DB Auto-Maintenance &amp; Slow Digest - {{ branding.panel_name if branding is defined else 'Lite cPanel' }}{% endblock %}
+{% block header_title %}Database Auto-Maintenance &amp; Slow Query Digest{% endblock %}
+
+{% block content %}
+<div class="row g-3 mb-4">
+  <div class="col-md-3 col-sm-6">
+    <div class="card"><div class="card-body">
+      <small class="text-uppercase text-muted fw-bold" style="font-size: 0.7rem;">Slow Queries Scanned</small>
+      <div class="fs-4 fw-bold mt-1">{{ digest['total_events'] }}</div>
+      <div class="small text-muted">{{ digest['files_scanned'] }} log file(s)</div>
+    </div></div>
+  </div>
+  <div class="col-md-3 col-sm-6">
+    <div class="card"><div class="card-body">
+      <small class="text-uppercase text-muted fw-bold" style="font-size: 0.7rem;">Unique Patterns</small>
+      <div class="fs-4 fw-bold text-primary mt-1">{{ digest['unique_patterns'] }}</div>
+      <div class="small text-muted">Normalized fingerprints</div>
+    </div></div>
+  </div>
+  <div class="col-md-3 col-sm-6">
+    <div class="card"><div class="card-body">
+      <small class="text-uppercase text-muted fw-bold" style="font-size: 0.7rem;">Total Slow Time</small>
+      <div class="fs-4 fw-bold text-warning mt-1">{{ digest['total_time_sec'] }}s</div>
+      <div class="small text-muted">Cumulative query time</div>
+    </div></div>
+  </div>
+  <div class="col-md-3 col-sm-6">
+    <div class="card"><div class="card-body">
+      <small class="text-uppercase text-muted fw-bold" style="font-size: 0.7rem;">Auto-Maintenance</small>
+      <div class="mt-2">
+        <span class="badge {% if cfg['enabled'] %}bg-success{% else %}bg-secondary{% endif %}">{{ 'Enabled' if cfg['enabled'] else 'Disabled' }}</span>
+      </div>
+      <div class="small text-muted font-monospace mt-1">Last: {{ cfg['last_run'] }}</div>
+    </div></div>
+  </div>
+</div>
+
+<ul class="nav nav-tabs mb-3" role="tablist">
+  <li class="nav-item">
+    <a class="nav-link {% if active_tab == 'digest' %}active fw-semibold{% endif %}" href="{{ url_for('databases.databases_maintenance', tab='digest') }}">
+      <i class="fas fa-chart-bar me-1 text-warning"></i> Slow Query Digest
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if active_tab == 'optimize' %}active fw-semibold{% endif %}" href="{{ url_for('databases.databases_maintenance', tab='optimize') }}">
+      <i class="fas fa-wrench me-1 text-primary"></i> Optimize &amp; Repair Tables
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if active_tab == 'schedule' %}active fw-semibold{% endif %}" href="{{ url_for('databases.databases_maintenance', tab='schedule') }}">
+      <i class="fas fa-clock me-1 text-info"></i> Auto-Maintenance Schedule
+    </a>
+  </li>
+</ul>
+
+{% if active_tab == 'digest' %}
+<div class="card">
+  <div class="card-header d-flex justify-content-between align-items-center">
+    <span class="fw-bold"><i class="fas fa-fire text-danger me-2"></i>Top Repeated Slow Query Patterns</span>
+    <div class="d-flex gap-2">
+      <a href="{{ url_for('databases.databases_slow_logs') }}" class="btn btn-sm btn-outline-secondary">Raw Slow Logs</a>
+      <a href="{{ url_for('databases.databases_maintenance', tab='digest') }}" class="btn btn-sm btn-outline-primary"><i class="fas fa-sync-alt me-1"></i>Refresh</a>
+    </div>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0 small">
+        <thead>
+          <tr>
+            <th class="ps-3">Database</th>
+            <th>Normalized Query Fingerprint</th>
+            <th class="text-end">Count</th>
+            <th class="text-end">Total Time</th>
+            <th class="text-end">Avg / Max</th>
+            <th class="text-end pe-3">Rows Exam.</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for q in digest['items'] %}
+          <tr>
+            <td class="ps-3"><span class="badge bg-primary-subtle text-primary border font-monospace">{{ q['db'] }}</span></td>
+            <td>
+              <code class="d-block text-break" style="font-size: 0.75rem; max-width: 520px;">{{ q['fingerprint'] }}</code>
+            </td>
+            <td class="text-end fw-bold">{{ q['count'] }}</td>
+            <td class="text-end font-monospace text-danger fw-semibold">{{ q['total_time'] }}s</td>
+            <td class="text-end font-monospace">{{ q['avg_time'] }}s / {{ q['max_time'] }}s</td>
+            <td class="text-end pe-3 font-monospace">{{ "{:,}".format(q['total_rows_examined']) }}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="6" class="text-center py-5 text-muted">No slow queries recorded yet. Enable slow logging under <strong>MySQL Slow Logs</strong>.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{% elif active_tab == 'optimize' %}
+<div class="card mb-4">
+  <div class="card-header fw-bold"><i class="fas fa-wrench text-primary me-2"></i>Run Manual Table Maintenance</div>
+  <div class="card-body">
+    <form method="POST" action="{{ url_for('databases.databases_maintenance') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="tab" value="optimize">
+      <input type="hidden" name="action" value="run_maintenance">
+      <div class="row g-3 align-items-end">
+        <div class="col-md-4">
+          <label class="form-label small fw-semibold">Target Database</label>
+          <select name="target_db" class="form-select form-select-sm font-monospace">
+            <option value="all">All User Databases ({{ all_dbs|length }})</option>
+            {% for db in all_dbs %}
+            <option value="{{ db }}">{{ db }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-5 d-flex flex-wrap gap-3 pb-1">
+          <label class="form-check small"><input class="form-check-input" type="checkbox" name="do_optimize" value="1" checked> OPTIMIZE TABLE</label>
+          <label class="form-check small"><input class="form-check-input" type="checkbox" name="do_analyze" value="1" checked> ANALYZE TABLE</label>
+          <label class="form-check small"><input class="form-check-input" type="checkbox" name="do_repair" value="1"> REPAIR (MyISAM)</label>
+        </div>
+        <div class="col-md-3">
+          <button type="submit" class="btn btn-primary btn-sm w-100"><i class="fas fa-play me-1"></i>Run Maintenance</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+
+{% if maint_results is not none %}
+<div class="card">
+  <div class="card-header fw-bold">Maintenance Results ({{ maint_results|length }} operation(s))</div>
+  <div class="card-body p-0">
+    <div class="table-responsive" style="max-height: 440px;">
+      <table class="table table-sm table-hover mb-0 small">
+        <thead><tr><th class="ps-3">DB.Table</th><th>Engine</th><th>Op</th><th>Status</th><th class="pe-3">Message</th></tr></thead>
+        <tbody>
+          {% for r in maint_results %}
+          <tr>
+            <td class="ps-3 font-monospace">{{ r['db'] }}.{{ r['table'] }}</td>
+            <td>{{ r['engine'] }}</td>
+            <td><code>{{ r['op'] }}</code></td>
+            <td><span class="badge {% if r['status'] == 'ok' %}bg-success{% elif r['status'] == 'skipped' %}bg-secondary{% else %}bg-danger{% endif %}">{{ r['status']|upper }}</span></td>
+            <td class="pe-3">{{ r['msg'] }}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="5" class="text-center py-4 text-muted">No tables found.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{% else %}
+<div class="card">
+  <div class="card-header fw-bold"><i class="fas fa-clock text-info me-2"></i>Scheduled Automatic Table Maintenance</div>
+  <div class="card-body">
+    <form method="POST" action="{{ url_for('databases.databases_maintenance') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="tab" value="schedule">
+      <input type="hidden" name="action" value="save_schedule">
+      <div class="form-check form-switch mb-3">
+        <input class="form-check-input" type="checkbox" name="enabled" value="1" id="dbmEn" {% if cfg['enabled'] %}checked{% endif %}>
+        <label class="form-check-label fw-semibold" for="dbmEn">Enable Scheduled Database Maintenance (Cron)</label>
+      </div>
+      <div class="mb-3" style="max-width: 320px;">
+        <label class="form-label small fw-semibold">Schedule</label>
+        <select name="schedule_preset" class="form-select form-select-sm">
+          {% for key, val in presets.items() %}
+          <option value="{{ key }}" {% if cfg['schedule_preset'] == key %}selected{% endif %}>{{ val[0] }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="d-flex flex-wrap gap-3 mb-3">
+        <label class="form-check small"><input class="form-check-input" type="checkbox" name="do_optimize" value="1" {% if cfg['do_optimize'] %}checked{% endif %}> OPTIMIZE TABLE</label>
+        <label class="form-check small"><input class="form-check-input" type="checkbox" name="do_analyze" value="1" {% if cfg['do_analyze'] %}checked{% endif %}> ANALYZE TABLE</label>
+        <label class="form-check small"><input class="form-check-input" type="checkbox" name="do_repair" value="1" {% if cfg['do_repair'] %}checked{% endif %}> REPAIR TABLE (MyISAM)</label>
+      </div>
+      {% if cfg['last_summary'] %}
+      <div class="alert alert-light border small py-2 mb-3">
+        <strong>Last Run ({{ cfg['last_run'] }}):</strong> {{ cfg['last_summary'] }}
+      </div>
+      {% endif %}
+      <button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-save me-1"></i>Save Schedule</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+

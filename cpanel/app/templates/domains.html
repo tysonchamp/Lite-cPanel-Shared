@@ -122,6 +122,11 @@
                                             <i class="fas fa-directions"></i>
                                         </a>
 
+                                        <!-- Maintenance Mode Shortcut -->
+                                        <a href="{{ url_for('domains.domain_rules', domain=vhost.domain, tab='maintenance') }}" class="btn btn-sm btn-outline-warning" title="Maintenance Mode (503)">
+                                            <i class="fas fa-tools"></i>
+                                        </a>
+
                                         <!-- Git Deploy Action -->
                                         <form method="POST" action="{{ url_for('cicd.cicd_quick_pull') }}" class="mb-0">
                                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

@@ -741,11 +741,11 @@
             </div>
         </div>
 
-        {% set grp_db_active = ep in ('databases.databases', 'databases.databases_live', 'databases.databases_slow_logs', 'databases.mongodb_route') %}
+        {% set grp_db_active = ep in ('databases.databases', 'databases.databases_live', 'databases.databases_slow_logs', 'databases.databases_maintenance', 'databases.mongodb_route') %}
         <div class="nav-group {% if grp_db_active %}open has-active{% endif %}" data-group="databases">
             <button type="button" class="nav-group-toggle" onclick="toggleNavGroup(this)">
                 <span class="nav-group-label"><span class="nav-group-active-dot"></span>Databases</span>
-                <span class="nav-group-meta"><span class="nav-group-count">4</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
+                <span class="nav-group-meta"><span class="nav-group-count">5</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
             </button>
             <div class="nav-group-items">
                 <a href="{{ url_for('databases.databases') }}" class="nav-link-item {{ 'active' if ep == 'databases.databases' else '' }}" title="Databases" data-label="databases mysql mariadb phpmyadmin">
@@ -757,6 +757,11 @@
                 <a href="{{ url_for('databases.databases_slow_logs') }}" class="nav-link-item {{ 'active' if ep == 'databases.databases_slow_logs' else '' }}" title="MySQL Slow Logs" data-label="mysql slow logs queries">
                     <i class="fas fa-stopwatch text-info"></i> <span class="nav-text">MySQL Slow Logs</span>
                 </a>
+                {% if session.get('role') == 'admin' %}
+                <a href="{{ url_for('databases.databases_maintenance') }}" class="nav-link-item {{ 'active' if ep == 'databases.databases_maintenance' else '' }}" title="DB Maintenance & Digest" data-label="database maintenance optimize repair analyze slow query digest">
+                    <i class="fas fa-tools text-secondary"></i> <span class="nav-text">DB Maintenance</span>
+                </a>
+                {% endif %}
                 <a href="{{ url_for('databases.mongodb_route') }}" class="nav-link-item {{ 'active' if ep == 'databases.mongodb_route' else '' }}" title="MongoDB" data-label="mongodb mongo nosql">
                     <i class="fas fa-leaf text-success"></i> <span class="nav-text">MongoDB</span>
                 </a>

@@ -28,8 +28,8 @@ A roadmap of planned enhancements and feature ideas for **Lite cPanel**.
 ## 4. Backups, Billing & Multi-Tenancy
 - [ ] **Per-User Self-Service Backups** — Let shared accounts schedule, trigger, download, and restore backups of only their own files and databases.
 - [ ] **Reseller Accounts & REST API / Webhooks** — Intermediate reseller role (managing assigned users/plans) and token-authenticated REST API for external billing platforms (WHMCS, Blesta, custom automation).
-- [ ] **Account Suspend / Unsuspend UI & Maintenance Mode** — One-click account suspension page without deleting data, plus a per-domain maintenance mode toggle.
-- [ ] **Database Auto-Maintenance & Slow Query Digest** — Scheduled/manual `OPTIMIZE TABLE`, table repair, and aggregated summaries of top repeated slow queries across databases.
+- [x] **Account Suspend / Unsuspend UI & Maintenance Mode** — Implemented on `/admin/users` (`hosting_mgr.set_user_suspended()`) and `/domains/rules?tab=maintenance` (`webrules_mgr.py`): non-destructive suspension (blocks panel/FTP login + 503 suspension page), plus per-domain 503 maintenance mode preserving `/.well-known/acme-challenge/`.
+- [x] **Database Auto-Maintenance & Slow Query Digest** — Implemented at `/databases/maintenance` (`db_maintenance_mgr.py`, `run_db_maintenance.py`, `databases_maintenance.html`): scheduled/manual `OPTIMIZE`/`ANALYZE`/`REPAIR TABLE` and normalized top repeated slow-query digest.
 
 ## 5. Operational Polish
 - [x] **Scheduled Security Auto-Updates & Maintenance Windows** — Implemented on `/server-updates` (`run_os_autoupdate.py` + `os_updates_mgr.py`): unattended security/kernel cron updates, maintenance reboot window, and Telegram/SMTP email summaries.

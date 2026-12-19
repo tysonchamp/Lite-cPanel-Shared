@@ -53,6 +53,15 @@ def _default_domain_rules():
             "allow_empty_referer": True,
         },
         "protected_dirs": [],
+        "maintenance": {
+            "enabled": False,
+            "message": "We are currently performing scheduled maintenance. Please check back shortly.",
+            "retry_after": 3600,
+        },
+        "account_suspended": {
+            "enabled": False,
+            "reason": "This hosting account has been temporarily suspended.",
+        },
     }
 
 
@@ -93,6 +102,10 @@ def get_domain_rules(domain):
         res["hotlink"].update(raw["hotlink"])
     if isinstance(raw.get("protected_dirs"), list):
         res["protected_dirs"] = raw["protected_dirs"]
+    if isinstance(raw.get("maintenance"), dict):
+        res["maintenance"].update(raw["maintenance"])
+    if isinstance(raw.get("account_suspended"), dict):
+        res["account_suspended"].update(raw["account_suspended"])
     return res
 
 
@@ -255,6 +268,16 @@ def _build_nginx_snippet(domain, rules):
         lines.append(f"    auth_basic_user_file {ht_path};")
         lines.append("}")
 
+    # 5. Account Suspension / Per-Domain Maintenance Mode (503, ACME exempt)
+    susp = rules.get("account_suspended") or {}
+    maint = rules.get("maintenance") or {}
+    if susp.get("enabled") or maint.get("enabled"):
+        status_file = _write_status_page_file(domain, rules)
+        lines.append(f"error_page 503 /__lite_status.html;")
+        lines.append(f"location = /__lite_status.html {{ internal; alias {status_file}; }}")
+        lines.append("location ^~ /.well-known/acme-challenge/ { allow all; }")
+        lines.append("location / { return 503; }")
+
     return "\n".join(lines).strip() + "\n"
 
 
@@ -309,6 +332,18 @@ def _build_apache_snippet(domain, rules):
         lines.append(f'    AuthUserFile "{ht_path}"')
         lines.append("    Require valid-user")
         lines.append("</Location>")
+
+    # 5. Account Suspension / Per-Domain Maintenance Mode (503, ACME exempt)
+    susp = rules.get("account_suspended") or {}
+    maint = rules.get("maintenance") or {}
+    if susp.get("enabled") or maint.get("enabled"):
+        status_file = _write_status_page_file(domain, rules)
+        lines.append(f'Alias /__lite_status.html "{status_file}"')
+        lines.append("ErrorDocument 503 /__lite_status.html")
+        lines.append("RewriteEngine On")
+        lines.append("RewriteCond %{REQUEST_URI} !^/\\.well-known/acme-challenge/")
+        lines.append("RewriteCond %{REQUEST_URI} !^/__lite_status\\.html$")
+        lines.append("RewriteRule ^ - [R=503,L]")
 
     return "\n".join(lines).strip() + "\n"
 
@@ -445,100 +480,62 @@ def add_redirect(domain, source_path, target_url, status_code=301, preserve_quer
     _save_domain_rules(domain, rules)
     return sync_domain_webserver_rules(domain)
 
+def _write_status_page_file(domain, rules):
+    """Write a safe HTML 503 status page for Maintenance Mode or Account Suspension."""
+    import html as _html
 
-def delete_redirect(domain, source_path):
-    src = _normalize_rel_path(source_path, allow_root=True)
-    rules = get_domain_rules(domain)
-    before = len(rules["redirects"])
-    rules["redirects"] = [r for r in rules["redirects"] if r.get("source_path") != src]
-    if len(rules["redirects"]) == before:
-        return False, "Redirect rule not found."
-    _save_domain_rules(domain, rules)
-    return sync_domain_webserver_rules(domain)
-
-
-def save_error_pages(domain, submitted):
-    rules = get_domain_rules(domain)
-    new_map = {}
-    for code in ERROR_CODES:
-        key = f"error_{code}"
-        raw_val = str(submitted.get(key) or "").strip()
-        if not raw_val:
-            continue
-        norm = _normalize_rel_path(raw_val, allow_root=False)
-        if not norm:
-            return False, f"Invalid path for HTTP {code} error page (use e.g. /errors/{code}.html)."
-        new_map[str(code)] = norm
-    rules["error_pages"] = new_map
-    _save_domain_rules(domain, rules)
-    return sync_domain_webserver_rules(domain)
-
-
-def save_hotlink_protection(domain, enabled, extensions, allowed_domains_raw, allow_empty_referer=True):
-    exts = []
-    for tok in str(extensions or "").split(","):
-        e = tok.strip().lower().lstrip(".")
-        if e and _SAFE_EXT_RE.match(e) and e not in exts:
-            exts.append(e)
-    if enabled and not exts:
-        return False, "Specify at least one file extension (e.g., jpg,png,webp)."
-
-    allowed = []
-    for tok in re.split(r"[\s,;]+", str(allowed_domains_raw or "")):
-        h = tok.strip().lower()
-        if h and _SAFE_HOST_RE.match(h) and h not in allowed:
-            allowed.append(h)
-
-    rules = get_domain_rules(domain)
-    rules["hotlink"] = {
-        "enabled": bool(enabled),
-        "extensions": ",".join(exts),
-        "allowed_domains": allowed,
-        "allow_empty_referer": bool(allow_empty_referer),
-    }
-    _save_domain_rules(domain, rules)
-    return sync_domain_webserver_rules(domain)
-
-
-def add_protected_dir_user(domain, rel_path, realm, auth_user, auth_password):
-    norm_path = _normalize_rel_path(rel_path, allow_root=True)
-    if not norm_path:
-        return False, "Invalid folder path (e.g., /admin or /staging)."
-    u = str(auth_user or "").strip()
-    if not _SAFE_AUTH_USER_RE.match(u):
-        return False, "Invalid basic-auth username (letters, numbers, ., _, - only)."
-    if not auth_password or len(auth_password) < 4:
-        return False, "Password must be at least 4 characters."
-    pw_hash = _hash_htpasswd_password(auth_password)
-    if not pw_hash:
-        return False, "Failed to hash password for .htpasswd."
-
-    rules = get_domain_rules(domain)
-    target = next((pd for pd in rules["protected_dirs"] if pd.get("path") == norm_path), None)
-    if target is None:
-        target = {"path": norm_path, "realm": _sanitize_realm(realm), "users": {}}
-        rules["protected_dirs"].append(target)
+    d_dir = os.path.join(_get_data_dir(), "status_pages")
+    os.makedirs(d_dir, exist_ok=True)
+    path = os.path.join(d_dir, f"{domain}.html")
+    susp = rules.get("account_suspended") or {}
+    maint = rules.get("maintenance") or {}
+    if susp.get("enabled"):
+        heading = "Account Suspended"
+        badge = "503 &middot; Account Suspended"
+        color = "#dc2626"
+        msg = _html.escape(str(susp.get("reason") or "This hosting account has been temporarily suspended."))
     else:
-        target["realm"] = _sanitize_realm(realm or target.get("realm"))
-    target.setdefault("users", {})[u] = pw_hash
+        heading = "Scheduled Maintenance"
+        badge = "503 &middot; Under Maintenance"
+        color = "#d97706"
+        msg = _html.escape(str(maint.get("message") or "We are currently performing scheduled maintenance. Please check back shortly."))
+    dom_esc = _html.escape(str(domain))
+    page = (
+        "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
+        f"<meta name='viewport' content='width=device-width,initial-scale=1'><title>{heading} — {dom_esc}</title>"
+        "<style>body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;background:#0f172a;color:#f8fafc;"
+        "display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;}"
+        ".box{max-width:480px;background:#1e293b;border:1px solid #334155;border-radius:16px;padding:36px;text-align:center;}"
+        f".badge{{display:inline-block;padding:4px 12px;border-radius:999px;font-size:12px;font-weight:700;background:{color};color:#fff;margin-bottom:14px;}}"
+        "h1{margin:0 0 10px;font-size:24px;}p{color:#cbd5e1;line-height:1.5;margin:0;}</style></head>"
+        f"<body><div class='box'><div class='badge'>{badge}</div><h1>{heading}</h1><p>{msg}</p>"
+        f"<p style='margin-top:18px;font-size:12px;color:#64748b;'>{dom_esc}</p></div></body></html>"
+    )
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(page)
+    try:
+        os.chmod(path, 0o644)
+    except OSError:
+        pass
+    return path
+
+
+def save_maintenance_mode(domain, enabled, message="", retry_after=3600):
+    rules = get_domain_rules(domain)
+    try:
+        ra = max(60, min(86400, int(retry_after or 3600)))
+    except (TypeError, ValueError):
+        ra = 3600
+    msg = str(message or "").strip()[:400] or "We are currently performing scheduled maintenance. Please check back shortly."
+    rules["maintenance"] = {"enabled": bool(enabled), "message": msg, "retry_after": ra}
     _save_domain_rules(domain, rules)
     return sync_domain_webserver_rules(domain)
 
 
-def remove_protected_dir_user(domain, rel_path, auth_user=None):
-    norm_path = _normalize_rel_path(rel_path, allow_root=True)
+def set_account_suspension_page(domain, enabled, reason=""):
     rules = get_domain_rules(domain)
-    if auth_user:
-        for pd in list(rules["protected_dirs"]):
-            if pd.get("path") == norm_path:
-                (pd.get("users") or {}).pop(auth_user, None)
-                if not pd.get("users"):
-                    rules["protected_dirs"].remove(pd)
-                    _write_htpasswd_file(domain, norm_path, {})
-                break
-    else:
-        rules["protected_dirs"] = [pd for pd in rules["protected_dirs"] if pd.get("path") != norm_path]
-        _write_htpasswd_file(domain, norm_path, {})
+    clean_reason = str(reason or "").strip()[:240] or "This hosting account has been temporarily suspended."
+    rules["account_suspended"] = {"enabled": bool(enabled), "reason": clean_reason}
     _save_domain_rules(domain, rules)
     return sync_domain_webserver_rules(domain)
 

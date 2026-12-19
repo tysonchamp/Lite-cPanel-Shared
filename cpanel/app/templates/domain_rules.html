@@ -42,6 +42,12 @@
       {% if rules['protected_dirs'] %}<span class="badge bg-danger ms-1">{{ rules['protected_dirs']|length }}</span>{% endif %}
     </a>
   </li>
+  <li class="nav-item">
+    <a class="nav-link {% if active_tab == 'maintenance' %}active fw-semibold{% endif %}" href="{{ url_for('domains.domain_rules', domain=selected_domain, tab='maintenance') }}">
+      <i class="fas fa-tools me-1 text-secondary"></i> Maintenance Mode
+      {% if rules['maintenance']['enabled'] %}<span class="badge bg-warning text-dark ms-1">ON</span>{% endif %}
+    </a>
+  </li>
 </ul>
 
 {% if active_tab == 'redirects' %}
@@ -173,6 +179,42 @@
         <label class="form-check-label small" for="hlEmpty">Allow direct requests with blank Referer (recommended)</label>
       </div>
       <button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-save me-1"></i>Save Hotlink Settings</button>
+    </form>
+  </div>
+</div>
+
+{% elif active_tab == 'maintenance' %}
+<div class="card">
+  <div class="card-header fw-bold d-flex justify-content-between align-items-center">
+    <span><i class="fas fa-tools text-warning me-2"></i>Maintenance Mode for <code>{{ selected_domain }}</code></span>
+    <span class="badge {% if rules['maintenance']['enabled'] %}bg-warning text-dark{% else %}bg-success{% endif %}">
+      {{ '503 ACTIVE' if rules['maintenance']['enabled'] else 'SITE LIVE' }}
+    </span>
+  </div>
+  <div class="card-body">
+    {% if rules['account_suspended']['enabled'] %}
+    <div class="alert alert-danger small">
+      <i class="fas fa-ban me-1"></i><strong>Account Suspended:</strong> This domain is currently showing a suspension page because its owner account is suspended. Unsuspend the account from Manage Users to bring it back online.
+    </div>
+    {% endif %}
+    <form method="POST" action="{{ url_for('domains.domain_rules') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="domain" value="{{ selected_domain }}">
+      <input type="hidden" name="tab" value="maintenance">
+      <input type="hidden" name="action" value="save_maintenance">
+      <div class="form-check form-switch mb-3">
+        <input class="form-check-input" type="checkbox" name="maintenance_enabled" value="1" id="maintEn" {% if rules['maintenance']['enabled'] %}checked{% endif %}>
+        <label class="form-check-label fw-semibold" for="maintEn">Enable Maintenance Mode (HTTP 503 — preserves Let's Encrypt AutoSSL renewals)</label>
+      </div>
+      <div class="mb-3">
+        <label class="form-label small fw-semibold">Maintenance Message</label>
+        <textarea name="maintenance_message" class="form-control form-control-sm" rows="3" maxlength="400">{{ rules['maintenance']['message'] }}</textarea>
+      </div>
+      <div class="mb-3" style="max-width: 240px;">
+        <label class="form-label small fw-semibold">Retry-After (seconds)</label>
+        <input type="number" name="retry_after" class="form-control form-control-sm" min="60" max="86400" value="{{ rules['maintenance']['retry_after'] }}">
+      </div>
+      <button type="submit" class="btn btn-warning btn-sm fw-semibold"><i class="fas fa-save me-1"></i>Save Maintenance Settings</button>
     </form>
   </div>
 </div>

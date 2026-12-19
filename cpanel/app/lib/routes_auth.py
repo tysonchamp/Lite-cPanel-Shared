@@ -39,9 +39,23 @@ def login():
             return render_template('login.html'), 403
 
         if check_system_password(username, password):
-            # Determine role before checking admin-only IP allowlist
+            # Determine role before checking admin-only IP allowlist or account suspension
             users_db = get_users()
             role = 'user' if username in users_db else 'admin'
+
+            if role == 'user' and users_db.get(username, {}).get('suspended'):
+                s_reason = users_db[username].get('suspend_reason') or 'Contact your hosting administrator.'
+                msg = f"Account suspended: {s_reason}"
+                login_security_mgr.record_login_event(
+                    'login_blocked_allowlist',
+                    username,
+                    client_ip,
+                    user_agent=user_agent,
+                    role=role,
+                    detail=msg,
+                )
+                flash(msg, 'danger')
+                return render_template('login.html'), 403
 
             if role == 'admin' and not login_security_mgr.check_admin_ip_allowed(client_ip):
                 msg = f"Admin login denied: IP {client_ip} is not in the Admin IP allowlist."

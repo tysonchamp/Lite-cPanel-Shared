@@ -206,6 +206,12 @@ def admin_users():
             flash(msg, 'success' if ok else 'danger')
             if ok and report.get('warnings'):
                 flash(f"Some cleanup warnings occurred: {'; '.join(report['warnings'])}", 'warning')
+        elif action in ('suspend_user', 'unsuspend_user'):
+            from hosting_mgr import set_user_suspended
+            username = (request.form.get('username') or '').strip()
+            reason = (request.form.get('suspend_reason') or '').strip()
+            ok, msg = set_user_suspended(username, suspended=(action == 'suspend_user'), reason=reason)
+            flash(msg, 'success' if ok else 'danger')
         return redirect(url_for('admin.admin_users'))
     return render_template(
         'admin_users.html',

@@ -88,6 +88,15 @@ def _init_db(conn):
         except sqlite3.OperationalError:
             pass
 
+    for ucol_def in (
+        "suspended INTEGER DEFAULT 0",
+        "suspend_reason TEXT DEFAULT ''",
+    ):
+        try:
+            cursor.execute(f"ALTER TABLE users ADD COLUMN {ucol_def}")
+        except sqlite3.OperationalError:
+            pass
+
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS user_isolation (
             username TEXT PRIMARY KEY,
@@ -345,6 +354,8 @@ def get_users():
             "plan": row['plan_name'],
             "main_domain": row['main_domain'] if 'main_domain' in keys else '',
             "main_domain_type": mtype,
+            "suspended": bool(row['suspended']) if 'suspended' in keys else False,
+            "suspend_reason": (row['suspend_reason'] or '') if 'suspend_reason' in keys else '',
             "domains": [],
             "databases": [],
             "mongodb": [],
@@ -366,6 +377,61 @@ def get_users():
 def get_user_data(username):
     users = get_users()
     return users.get(username)
+
+
+def is_user_suspended(username):
+    udata = get_user_data(username)
+    if not udata:
+        return False, ""
+    return bool(udata.get("suspended")), str(udata.get("suspend_reason") or "")
+
+
+def set_user_suspended(username, suspended, reason=""):
+    """Suspend or unsuspend a shared hosting account without deleting any data."""
+    uname = str(username or "").strip()
+    if not uname:
+        return False, "Username is required."
+    clean_reason = str(reason or "").strip()[:240]
+    susp_int = 1 if suspended else 0
+
+    conn = _get_conn()
+    cursor = conn.cursor()
+    cursor.execute("SELECT username, main_domain FROM users WHERE username = ?", (uname,))
+    row = cursor.fetchone()
+    if not row:
+        conn.close()
+        return False, f"User '{uname}' not found."
+
+    cursor.execute(
+        "UPDATE users SET suspended = ?, suspend_reason = ? WHERE username = ?",
+        (susp_int, clean_reason if suspended else "", uname),
+    )
+    cursor.execute("SELECT resource_name FROM user_resources WHERE username = ? AND resource_type = 'domains'", (uname,))
+    user_domains = [r['resource_name'] for r in cursor.fetchall()]
+    main_dom = (row['main_domain'] or '').strip()
+    if main_dom and main_dom not in user_domains:
+        user_domains.append(main_dom)
+    conn.commit()
+    conn.close()
+
+    # Toggle Pure-FTPd virtual user status cleanly (never deletes account)
+    try:
+        import ftp_mgr
+        if ftp_mgr.check_pureftpd_installed() and ftp_mgr.pure_ftp_user_exists(uname):
+            ftp_mgr.toggle_ftp_user_status(uname, enable=(not suspended))
+    except Exception:
+        pass
+
+    # Apply / remove 503 Account Suspended page on owned web domains
+    try:
+        import webrules_mgr
+        for dom in user_domains:
+            webrules_mgr.set_account_suspension_page(dom, bool(suspended), reason=clean_reason)
+    except Exception:
+        pass
+
+    state = "suspended" if suspended else "unsuspended"
+    return True, f"Account '{uname}' has been {state} (all data preserved)."
 
 def get_user_plan_limits(username):
     conn = _get_conn()

@@ -157,6 +157,19 @@ def _enforce_panel_ip_security():
                 return _flask_jsonify({"success": False, "message": msg}), 403
             return f"<h3>403 Forbidden</h3><p>{_html_escape(msg)}</p>", 403
 
+        if _flask_session.get("logged_in") and _flask_session.get("role") == "user":
+            try:
+                from hosting_mgr import is_user_suspended
+                s_flag, s_reason = is_user_suspended(_flask_session.get("username"))
+                if s_flag:
+                    _flask_session.clear()
+                    msg = f"Account suspended: {s_reason or 'Contact your administrator.'}"
+                    if _flask_request.path.startswith("/api/") or _flask_request.is_json:
+                        return _flask_jsonify({"success": False, "message": msg}), 403
+                    return f"<h3>403 Account Suspended</h3><p>{_html_escape(msg)}</p>", 403
+            except Exception:
+                pass
+
         if _flask_session.get("logged_in") and _flask_session.get("role") == "admin":
             if not _login_sec_mgr.check_admin_ip_allowed(client_ip):
                 _flask_session.clear()

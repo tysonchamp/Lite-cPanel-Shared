@@ -87,7 +87,12 @@
                             {% for username, details in users.items() %}
                             {% set mtype = details.main_domain_type or 'domains' %}
                             <tr>
-                                <td class="ps-4 fw-bold text-dark">{{ username }}</td>
+                                <td class="ps-4 fw-bold text-dark">
+                                    {{ username }}
+                                    {% if details.suspended %}
+                                        <span class="badge bg-danger ms-1" title="{{ details.suspend_reason or 'Account suspended' }}">Suspended</span>
+                                    {% endif %}
+                                </td>
                                 <td><span class="badge bg-secondary">{{ details.plan }}</span></td>
                                 <td>
                                     {{ details.main_domain }}
@@ -106,12 +111,50 @@
                                 <td class="text-end pe-4">
                                     <button class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#editUserPlanModal-{{ loop.index }}" title="Edit Plan & Main Domain Type"><i class="fas fa-edit"></i></button>
                                     <button class="btn btn-sm btn-outline-warning" data-bs-toggle="modal" data-bs-target="#resetUserPasswordModal-{{ loop.index }}" title="Reset / Change Password"><i class="fas fa-key"></i></button>
+                                    {% if details.suspended %}
+                                    <form action="{{ url_for('admin.admin_users') }}" method="POST" class="d-inline">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                                        <input type="hidden" name="action" value="unsuspend_user"/>
+                                        <input type="hidden" name="username" value="{{ username }}"/>
+                                        <button type="submit" class="btn btn-sm btn-outline-success" title="Unsuspend Account"><i class="fas fa-play-circle"></i></button>
+                                    </form>
+                                    {% else %}
+                                    <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#suspendUserModal-{{ loop.index }}" title="Suspend Account (preserve data)"><i class="fas fa-pause-circle"></i></button>
+                                    {% endif %}
                                     <form action="{{ url_for('admin.admin_users') }}" method="POST" class="d-inline">
                                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                                         <input type="hidden" name="action" value="delete"/>
                                         <input type="hidden" name="username" value="{{ username }}"/>
                                         <button type="submit" class="btn btn-sm btn-outline-danger" data-username="{{ username }}" onclick="return confirm('PERMANENTLY delete user ' + this.dataset.username + '? This will delete their Linux account, home files, domains/SSL, FTP/SFTP accounts, databases, PM2 processes, and Docker containers/images. This action cannot be undone!');"><i class="fas fa-trash"></i></button>
                                     </form>
+
+                                    {% if not details.suspended %}
+                                    <!-- Suspend Account Modal -->
+                                    <div class="modal fade text-start" id="suspendUserModal-{{ loop.index }}" tabindex="-1" aria-hidden="true">
+                                        <div class="modal-dialog modal-dialog-centered">
+                                            <div class="modal-content">
+                                                <form action="{{ url_for('admin.admin_users') }}" method="POST">
+                                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                                                    <input type="hidden" name="action" value="suspend_user"/>
+                                                    <input type="hidden" name="username" value="{{ username }}"/>
+                                                    <div class="modal-header bg-warning-subtle">
+                                                        <h5 class="modal-title"><i class="fas fa-pause-circle me-2 text-warning"></i>Suspend Account: {{ username }}</h5>
+                                                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                                                    </div>
+                                                    <div class="modal-body small">
+                                                        <p class="mb-2">Suspending disables panel login, disables FTP access, and displays a <strong>503 Account Suspended</strong> page on owned web domains. <strong>No files or databases are deleted.</strong></p>
+                                                        <label class="form-label fw-semibold">Reason (optional)</label>
+                                                        <input type="text" name="suspend_reason" class="form-control form-control-sm" placeholder="e.g. Overdue invoice / Resource abuse">
+                                                    </div>
+                                                    <div class="modal-footer">
+                                                        <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                                                        <button type="submit" class="btn btn-sm btn-warning fw-semibold">Suspend Account</button>
+                                                    </div>
+                                                </form>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    {% endif %}
 
                                     <!-- Edit User Modal -->
                                     <div class="modal fade text-start" id="editUserPlanModal-{{ loop.index }}" tabindex="-1" aria-hidden="true">
