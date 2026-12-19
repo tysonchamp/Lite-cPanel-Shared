@@ -16,7 +16,7 @@ A roadmap of planned enhancements and feature ideas for **Lite cPanel**.
 - [ ] **Email Server / Mailboxes (Postfix + Dovecot + Roundcube)** — Mailbox management, forwarders, autoresponders, mail queue viewer, and automatic DKIM/SPF/DMARC records in BIND9 DNS. *(Optionally paired with a lightweight SMTP Relay setup for transactional mail.)*
 - [ ] **Per-User PHP INI Editor** — Allow isolated users (and admins) to customize safe directives (`memory_limit`, `upload_max_filesize`, `post_max_size`, `max_execution_time`, `display_errors`, `date.timezone`) per `lite-php-fpm-<ver>-<user>.service` pool instead of sharing only the global `php.ini`.
 - [ ] **Additional Runtimes & Databases** — Redis / Memcached manager, PostgreSQL manager, and Python (FastAPI / Django) + generic Node.js / Express app hosting alongside Next.js.
-- [ ] **Redirect Manager, Custom Error Pages & Directory Protection** — UI for 301/302 redirects, custom `404`/`500` error pages, hotlink protection, and `.htpasswd` basic-auth folders per domain.
+- [x] **Redirect Manager, Custom Error Pages & Directory Protection** — Implemented at `/domains/rules` (`webrules_mgr.py`, `domain_rules.html`): per-domain 301/302 redirects, custom 403/404/500/502/503 error pages, hotlink protection, and `.htpasswd` basic-auth folders across Nginx, Apache, and Hybrid stacks with config-test rollback.
 - [ ] **Staging / Clone Site** — One-click clone of a WordPress or PHP site + database to a staging subdomain (`staging.domain.com`) with push-to-live support.
 
 ## 3. Monitoring, Alerts & Reliability

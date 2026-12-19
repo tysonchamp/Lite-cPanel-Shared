@@ -117,6 +117,11 @@
                                             {% endif %}
                                         </form>
 
+                                        <!-- Redirects & Rules -->
+                                        <a href="{{ url_for('domains.domain_rules', domain=vhost.domain) }}" class="btn btn-sm btn-outline-info" title="Redirects, Error Pages, Hotlink &amp; .htpasswd">
+                                            <i class="fas fa-directions"></i>
+                                        </a>
+
                                         <!-- Git Deploy Action -->
                                         <form method="POST" action="{{ url_for('cicd.cicd_quick_pull') }}" class="mb-0">
                                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

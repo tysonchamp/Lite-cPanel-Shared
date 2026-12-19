@@ -698,11 +698,14 @@
         <div class="nav-group {% if grp_web_active %}open has-active{% endif %}" data-group="web">
             <button type="button" class="nav-group-toggle" onclick="toggleNavGroup(this)">
                 <span class="nav-group-label"><span class="nav-group-active-dot"></span>Web &amp; Domains</span>
-                <span class="nav-group-meta"><span class="nav-group-count">3</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
+                <span class="nav-group-meta"><span class="nav-group-count">4</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
             </button>
             <div class="nav-group-items">
-                <a href="{{ url_for('domains.domains') }}" class="nav-link-item {{ 'active' if ep.startswith('domains.') else '' }}" title="Domains" data-label="domains ssl vhost virtual host">
+                <a href="{{ url_for('domains.domains') }}" class="nav-link-item {{ 'active' if ep == 'domains.domains' else '' }}" title="Domains" data-label="domains ssl vhost virtual host">
                     <i class="fas fa-globe text-primary"></i> <span class="nav-text">Domains</span>
+                </a>
+                <a href="{{ url_for('domains.domain_rules') }}" class="nav-link-item {{ 'active' if ep == 'domains.domain_rules' else '' }}" title="Redirects & Rules" data-label="redirects 301 302 error pages 404 500 hotlink htpasswd directory protection">
+                    <i class="fas fa-directions text-warning"></i> <span class="nav-text">Redirects &amp; Rules</span>
                 </a>
                 <a href="{{ url_for('dns.dns_manager') }}" class="nav-link-item {{ 'active' if ep.startswith('dns.') and active_tab_arg != 'nameservers' else '' }}" title="DNS Manager" data-label="dns manager zones records bind9">
                     <i class="fas fa-network-wired text-info"></i> <span class="nav-text">DNS Manager</span>

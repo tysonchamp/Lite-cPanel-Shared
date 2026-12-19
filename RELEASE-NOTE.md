@@ -1,6 +1,10 @@
 # Updates:
 
-## 20.12.2026 (Uptime/SSL Monitor, Disk Quotas & Inodes, Operational Polish & Brute-Force Protection)
+## 20.12.2026 (Redirect Manager, Error Pages, Hotlink & .htpasswd, Uptime/SSL, Quotas & Polish)
+
+- **Redirect Manager, Custom Error Pages, Hotlink Protection & `.htpasswd` (`webrules_mgr.py`, `routes_domains.py`, `domain_rules.html`, `domains.html`, `base.html`)**:
+  - Added RBAC-scoped `/domains/rules` (linked per domain on `/domains` and under **Web & Domains → Redirects & Rules**) managing 301/302 redirects, custom 403/404/500/502/503 error pages, hotlink protection, and hashed `.htpasswd` basic-auth directories.
+  - Emits managed Nginx (`snippets/lite-rules-<domain>.conf`) and Apache (`/etc/apache2/lite-rules/<domain>.conf`) snippets with automatic `nginx -t` / `apache2ctl configtest` validation and rollback on error.
 
 - **Uptime & SSL Expiry Monitor (`monitor_mgr.py`, `routes_admin.py`, `admin_monitors.html`, `base.html`)**:
   - Added `/admin/monitors` checking hosted domains (vhosts, Next.js, Docker) for HTTP/HTTPS status codes, response latency (ms), live TLS certificate expiry (with local Let's Encrypt PEM fallback), and days remaining until renewal.
