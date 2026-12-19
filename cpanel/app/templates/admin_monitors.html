@@ -1,0 +1,192 @@
+{% extends 'base.html' %}
+{% block title %}Uptime &amp; SSL Expiry Monitor - {{ branding.panel_name if branding is defined else 'Lite cPanel' }}{% endblock %}
+{% block header_title %}Uptime &amp; SSL Expiry Monitor{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+  <div>
+    <h5 class="fw-bold mb-1"><i class="fas fa-heartbeat me-2 text-danger"></i>Domain Uptime &amp; SSL Certificates</h5>
+    <p class="small text-muted mb-0">Live HTTP/HTTPS status, response latency, and days remaining until TLS/Let's Encrypt expiration.</p>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="{{ url_for('domains.domains') }}" class="btn btn-sm btn-outline-secondary">Domains</a>
+    <button type="button" class="btn btn-sm btn-primary" id="btnCheckAllMonitors" onclick="runMonitorCheck('', this)">
+      <i class="fas fa-sync-alt me-1"></i> Run All Checks
+    </button>
+  </div>
+</div>
+
+<!-- KPI Summary -->
+<div class="row g-3 mb-4">
+  <div class="col-md-3 col-sm-6">
+    <div class="card"><div class="card-body">
+      <small class="text-uppercase text-muted fw-bold" style="font-size: 0.7rem;">Monitored Domains</small>
+      <div class="fs-4 fw-bold mt-1" id="monTotal">{{ monitor_data.summary.total }}</div>
+      <div class="small text-muted" id="monCheckedAt">Last: {{ monitor_data.checked_at }}</div>
+    </div></div>
+  </div>
+  <div class="col-md-3 col-sm-6">
+    <div class="card"><div class="card-body">
+      <small class="text-uppercase text-muted fw-bold" style="font-size: 0.7rem;">Uptime Status</small>
+      <div class="fs-4 fw-bold text-success mt-1"><span id="monUp">{{ monitor_data.summary.up }}</span> <small class="fs-6 text-muted">UP</small></div>
+      <div class="small text-muted"><span class="text-warning fw-semibold" id="monWarn">{{ monitor_data.summary.warn }}</span> warn &middot; <span class="text-danger fw-semibold" id="monDown">{{ monitor_data.summary.down }}</span> down</div>
+    </div></div>
+  </div>
+  <div class="col-md-3 col-sm-6">
+    <div class="card"><div class="card-body">
+      <small class="text-uppercase text-muted fw-bold" style="font-size: 0.7rem;">SSL Valid</small>
+      <div class="fs-4 fw-bold text-success mt-1" id="monSslValid">{{ monitor_data.summary.ssl_valid }}</div>
+      <div class="small text-muted">Certificates &gt;14 days remaining</div>
+    </div></div>
+  </div>
+  <div class="col-md-3 col-sm-6">
+    <div class="card"><div class="card-body">
+      <small class="text-uppercase text-muted fw-bold" style="font-size: 0.7rem;">SSL Attention Needed</small>
+      <div class="fs-4 fw-bold {% if (monitor_data.summary.ssl_expiring + monitor_data.summary.ssl_expired) > 0 %}text-danger{% else %}text-success{% endif %} mt-1" id="monSslAttn">
+        {{ monitor_data.summary.ssl_expiring + monitor_data.summary.ssl_expired }}
+      </div>
+      <div class="small text-muted"><span id="monSslExp">{{ monitor_data.summary.ssl_expiring }}</span> expiring &le;14d &middot; <span id="monSslExpired">{{ monitor_data.summary.ssl_expired }}</span> expired</div>
+    </div></div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div class="btn-group btn-group-sm" role="group">
+      <button type="button" class="btn btn-outline-secondary active" onclick="setMonFilter('all', this)">All</button>
+      <button type="button" class="btn btn-outline-danger" onclick="setMonFilter('down', this)">Down / Warn</button>
+      <button type="button" class="btn btn-outline-warning" onclick="setMonFilter('ssl', this)">SSL Expiring / Missing</button>
+      <button type="button" class="btn btn-outline-success" onclick="setMonFilter('healthy', this)">Healthy</button>
+    </div>
+    <input type="text" id="monSearch" class="form-control form-control-sm" style="width: 220px;" placeholder="Filter domain or owner..." oninput="renderMonitors()">
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0 small">
+        <thead>
+          <tr>
+            <th class="ps-3">Domain</th>
+            <th>Type / Owner</th>
+            <th>HTTP Status</th>
+            <th>Latency</th>
+            <th>SSL Certificate</th>
+            <th>Expires</th>
+            <th class="text-end pe-3">Check</th>
+          </tr>
+        </thead>
+        <tbody id="monitorsTableBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+const CSRF_TOKEN = {{ csrf_token() | tojson }};
+const URL_MON_CHECK = {{ url_for('admin.api_monitors_check') | tojson }};
+let monItems = {{ monitor_data['items'] | tojson }};
+let monFilter = 'all';
+
+function escMon(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function setMonFilter(flt, btn) {
+  monFilter = flt;
+  btn.closest('.btn-group').querySelectorAll('button').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  renderMonitors();
+}
+
+function renderMonitors() {
+  const tbody = document.getElementById('monitorsTableBody');
+  const q = (document.getElementById('monSearch').value || '').trim().toLowerCase();
+  const rows = monItems.filter(it => {
+    if (q && !String(it.domain).toLowerCase().includes(q) && !String(it.owner || '').toLowerCase().includes(q)) return false;
+    if (monFilter === 'down') return it.uptime_status === 'down' || it.uptime_status === 'warn';
+    if (monFilter === 'ssl') return ['expiring', 'expired', 'missing', 'error'].includes(it.ssl_status);
+    if (monFilter === 'healthy') return it.uptime_status === 'up' && it.ssl_status === 'valid';
+    return true;
+  });
+
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-muted">No hosted domains match this filter.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = rows.map(it => {
+    let upBadge = '<span class="badge bg-secondary">PENDING</span>';
+    if (it.uptime_status === 'up') upBadge = `<span class="badge bg-success">${it.http_code} UP</span>`;
+    else if (it.uptime_status === 'warn') upBadge = `<span class="badge bg-warning text-dark">${it.http_code} WARN</span>`;
+    else if (it.uptime_status === 'down') upBadge = `<span class="badge bg-danger">${it.http_code || 'ERR'} DOWN</span>`;
+
+    const latText = (it.latency_ms !== null && it.latency_ms !== undefined)
+      ? `<span class="font-monospace ${it.latency_ms > 1500 ? 'text-danger fw-bold' : (it.latency_ms > 600 ? 'text-warning' : 'text-success')}">${it.latency_ms} ms</span>`
+      : '<span class="text-muted">—</span>';
+
+    let sslBadge = '<span class="badge bg-secondary">PENDING</span>';
+    if (it.ssl_status === 'valid') sslBadge = `<span class="badge bg-success">${it.ssl_days_left}d left</span>`;
+    else if (it.ssl_status === 'expiring') sslBadge = `<span class="badge bg-warning text-dark">${it.ssl_days_left}d left</span>`;
+    else if (it.ssl_status === 'expired') sslBadge = `<span class="badge bg-danger">EXPIRED (${it.ssl_days_left}d)</span>`;
+    else if (it.ssl_status === 'missing') sslBadge = '<span class="badge bg-light text-dark border">No SSL</span>';
+    else if (it.ssl_status === 'error') sslBadge = '<span class="badge bg-danger">Verify Error</span>';
+
+    return `<tr>
+      <td class="ps-3">
+        <a href="https://${escMon(it.domain)}" target="_blank" rel="noopener" class="fw-bold font-monospace text-decoration-none">${escMon(it.domain)}</a>
+        ${it.error ? `<div class="text-danger" style="font-size:0.72rem;">${escMon(it.error)}</div>` : ''}
+      </td>
+      <td>
+        <span class="badge bg-light text-dark border">${escMon(it.type)}</span>
+        ${it.owner ? `<div class="text-muted" style="font-size:0.72rem;">${escMon(it.owner)}</div>` : ''}
+      </td>
+      <td>${upBadge}</td>
+      <td>${latText}</td>
+      <td>
+        ${sslBadge}
+        ${it.ssl_issuer ? `<div class="text-muted text-truncate" style="max-width:170px;font-size:0.71rem;" title="${escMon(it.ssl_issuer)}">${escMon(it.ssl_issuer)}</div>` : ''}
+      </td>
+      <td class="font-monospace text-muted">${escMon(it.ssl_expires_at || '—')}</td>
+      <td class="text-end pe-3">
+        <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" data-domain="${escMon(it.domain)}" onclick="runMonitorCheck(this.dataset.domain, this)">
+          <i class="fas fa-sync-alt fa-xs"></i>
+        </button>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+async function runMonitorCheck(domain, btn) {
+  const prev = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin fa-xs"></i>'; }
+  try {
+    const res = await fetch(URL_MON_CHECK, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
+      body: JSON.stringify({ domain: domain || '' })
+    });
+    const payload = await res.json();
+    if (payload.success && payload.data) {
+      monItems = payload.data.items || [];
+      const s = payload.data.summary || {};
+      document.getElementById('monTotal').textContent = s.total || 0;
+      document.getElementById('monCheckedAt').textContent = 'Last: ' + (payload.data.checked_at || '');
+      document.getElementById('monUp').textContent = s.up || 0;
+      document.getElementById('monWarn').textContent = s.warn || 0;
+      document.getElementById('monDown').textContent = s.down || 0;
+      document.getElementById('monSslValid').textContent = s.ssl_valid || 0;
+      document.getElementById('monSslExp').textContent = s.ssl_expiring || 0;
+      document.getElementById('monSslExpired').textContent = s.ssl_expired || 0;
+      document.getElementById('monSslAttn').textContent = (s.ssl_expiring || 0) + (s.ssl_expired || 0);
+      renderMonitors();
+    }
+  } catch (e) {
+    alert('Check failed: ' + e.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = prev; }
+  }
+}
+
+renderMonitors();
+</script>
+{% endblock %}
+

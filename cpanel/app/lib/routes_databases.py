@@ -532,3 +532,57 @@ def phpmyadmin_login():
     """Simple redirect to phpMyAdmin without auto-login."""
     host = request.host.split(':')[0]
     return redirect(f"http://{host}/phpmyadmin/")
+
+
+@databases_bp.route('/databases/maintenance', methods=['GET', 'POST'])
+@login_required
+def databases_maintenance():
+    if session.get('role') != 'admin':
+        flash("Admin access required.", "danger")
+        return redirect(url_for('databases.databases'))
+
+    import db_maintenance_mgr
+
+    active_tab = (request.values.get('tab') or 'digest').strip().lower()
+    if active_tab not in ('digest', 'optimize', 'schedule'):
+        active_tab = 'digest'
+
+    maint_results = None
+    if request.method == 'POST':
+        action = (request.form.get('action') or '').strip()
+        if action == 'run_maintenance':
+            target_db = (request.form.get('target_db') or 'all').strip()
+            do_opt = request.form.get('do_optimize') == '1'
+            do_ana = request.form.get('do_analyze') == '1'
+            do_rep = request.form.get('do_repair') == '1'
+            if not (do_opt or do_ana or do_rep):
+                flash("Select at least one maintenance operation (Optimize, Analyze, or Repair).", "warning")
+            else:
+                ok, summary, maint_results = db_maintenance_mgr.run_table_maintenance(
+                    target_db=target_db, do_optimize=do_opt, do_analyze=do_ana, do_repair=do_rep
+                )
+                flash(summary, 'success' if ok else 'warning')
+                active_tab = 'optimize'
+        elif action == 'save_schedule':
+            ok, msg = db_maintenance_mgr.save_settings({
+                'enabled': request.form.get('enabled') == '1',
+                'schedule_preset': request.form.get('schedule_preset', 'weekly_sun_03'),
+                'do_optimize': request.form.get('do_optimize') == '1',
+                'do_analyze': request.form.get('do_analyze') == '1',
+                'do_repair': request.form.get('do_repair') == '1',
+            })
+            flash(msg, 'success' if ok else 'danger')
+            return redirect(url_for('databases.databases_maintenance', tab='schedule'))
+
+    digest = db_maintenance_mgr.build_slow_query_digest()
+    cfg = db_maintenance_mgr.get_settings()
+    all_dbs = get_databases() or []
+    return render_template(
+        'databases_maintenance.html',
+        active_tab=active_tab,
+        digest=digest,
+        cfg=cfg,
+        presets=db_maintenance_mgr.SCHEDULE_PRESETS,
+        all_dbs=all_dbs,
+        maint_results=maint_results,
+    )

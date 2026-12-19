@@ -1,0 +1,335 @@
+{% extends 'base.html' %}
+{% block title %}Multi-Server Cluster - {{ branding.panel_name if branding is defined else 'Lite cPanel' }}{% endblock %}
+{% block header_title %}Multi-Server / Cluster Mode{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+  <div>
+    <h5 class="fw-bold mb-1"><i class="fas fa-server me-2 text-primary"></i>Fleet Overview</h5>
+    <p class="small text-muted mb-0">Monitor and manage multiple Lite cPanel nodes over SSH from a single control plane.</p>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="{{ url_for('migration.admin_migration') }}" class="btn btn-sm btn-outline-info">
+      <i class="fas fa-exchange-alt me-1"></i> Migration Tool
+    </a>
+    <button type="button" class="btn btn-sm btn-outline-primary" onclick="checkAllRemoteNodes(this)">
+      <i class="fas fa-sync-alt me-1"></i> Check All Nodes
+    </button>
+    <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#addNodeModal">
+      <i class="fas fa-plus me-1"></i> Add Server Node
+    </button>
+  </div>
+</div>
+
+<!-- Fleet Summary KPIs -->
+<div class="row g-3 mb-4">
+  <div class="col-md-3 col-sm-6">
+    <div class="card"><div class="card-body">
+      <small class="text-uppercase text-muted fw-bold" style="font-size: 0.7rem;">Total Nodes</small>
+      <div class="fs-4 fw-bold mt-1">{{ fleet_summary.total_nodes }}</div>
+      <div class="small text-muted"><span class="text-success fw-semibold">{{ fleet_summary.online }} online</span> &middot; {{ fleet_summary.offline }} offline</div>
+    </div></div>
+  </div>
+  <div class="col-md-3 col-sm-6">
+    <div class="card"><div class="card-body">
+      <small class="text-uppercase text-muted fw-bold" style="font-size: 0.7rem;">Fleet Hosting Accounts</small>
+      <div class="fs-4 fw-bold mt-1">{{ fleet_summary.total_users }}</div>
+      <div class="small text-muted">Across local + checked nodes</div>
+    </div></div>
+  </div>
+  <div class="col-md-3 col-sm-6">
+    <div class="card"><div class="card-body">
+      <small class="text-uppercase text-muted fw-bold" style="font-size: 0.7rem;">Pending OS Updates</small>
+      <div class="fs-4 fw-bold {% if fleet_summary.pending_updates > 0 %}text-warning{% else %}text-success{% endif %} mt-1">{{ fleet_summary.pending_updates }}</div>
+      <div class="small text-muted">Combined APT packages</div>
+    </div></div>
+  </div>
+  <div class="col-md-3 col-sm-6">
+    <div class="card"><div class="card-body">
+      <small class="text-uppercase text-muted fw-bold" style="font-size: 0.7rem;">Cluster SSH Key</small>
+      <div class="mt-2">
+        {% if pubkey_text %}
+          <span class="badge bg-success">Ed25519 Ready</span>
+        {% else %}
+          <span class="badge bg-warning text-dark">Generate in Migration</span>
+        {% endif %}
+      </div>
+      <div class="small text-muted mt-1">Shared with Server Migration</div>
+    </div></div>
+  </div>
+</div>
+
+<!-- Nodes Table -->
+<div class="card">
+  <div class="card-header fw-bold"><i class="fas fa-network-wired me-2 text-primary"></i>Cluster Nodes</div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0 small">
+        <thead>
+          <tr>
+            <th class="ps-3">Node</th>
+            <th>Status</th>
+            <th>OS / Uptime</th>
+            <th>RAM / Disk</th>
+            <th>Accounts / Domains</th>
+            <th>Services</th>
+            <th class="text-end pe-3">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          <!-- Local Primary Node -->
+          <tr>
+            <td class="ps-3">
+              <div class="fw-bold">Primary (This Server) <span class="badge bg-primary-subtle text-primary border ms-1">LOCAL</span></div>
+              <div class="text-muted font-monospace" style="font-size: 0.72rem;">127.0.0.1</div>
+            </td>
+            <td><span class="badge bg-success">ONLINE</span></td>
+            <td>
+              <div>{{ local_metrics.os }}</div>
+              <div class="text-muted font-monospace" style="font-size: 0.72rem;">Up: {{ local_metrics.uptime }} &middot; Load: {{ local_metrics.load|join(', ') }}</div>
+            </td>
+            <td style="min-width: 150px;">
+              <div>RAM: {{ local_metrics.ram_used_gb }}/{{ local_metrics.ram_total_gb }} GB ({{ local_metrics.ram_pct }}%)</div>
+              <div class="progress mb-1" style="height: 5px;"><div class="progress-bar bg-info" style="width: {{ local_metrics.ram_pct }}%;"></div></div>
+              <div>Disk: {{ local_metrics.disk_used_gb }}/{{ local_metrics.disk_total_gb }} GB ({{ local_metrics.disk_pct }}%)</div>
+              <div class="progress" style="height: 5px;"><div class="progress-bar bg-success" style="width: {{ local_metrics.disk_pct }}%;"></div></div>
+            </td>
+            <td>
+              <strong>{{ local_metrics.users }}</strong> users / <strong>{{ local_metrics.domains }}</strong> domains
+              {% if local_metrics.pending_updates > 0 %}
+                <div><a href="{{ url_for('system.server_updates') }}" class="badge bg-warning text-dark text-decoration-none">{{ local_metrics.pending_updates }} APT updates</a></div>
+              {% endif %}
+            </td>
+            <td>
+              {% for svc, st in local_metrics.services.items() %}
+                <span class="badge {% if st == 'active' %}bg-success{% else %}bg-secondary{% endif %} me-1 mb-1" style="font-size: 0.65rem;">{{ svc }}</span>
+              {% endfor %}
+            </td>
+            <td class="text-end pe-3">
+              <a href="{{ url_for('dashboard.dashboard') }}" class="btn btn-sm btn-outline-primary py-0 px-2">Open</a>
+            </td>
+          </tr>
+
+          <!-- Remote Cluster Nodes -->
+          {% for n in nodes %}
+          {% set m = n.metrics or {} %}
+          <tr id="node-row-{{ n.id }}" data-node-id="{{ n.id }}" class="remote-node-row">
+            <td class="ps-3">
+              <div class="fw-bold">{{ n.name }} {% if n.tags %}<span class="badge bg-light text-dark border ms-1" style="font-size: 0.65rem;">{{ n.tags }}</span>{% endif %}</div>
+              <div class="text-muted font-monospace" style="font-size: 0.72rem;">{{ n.ssh_user }}@{{ n.host }}:{{ n.ssh_port }}</div>
+            </td>
+            <td class="node-status-cell">
+              {% if n.last_status == 'online' %}
+                <span class="badge bg-success">ONLINE</span>
+              {% elif n.last_status == 'offline' %}
+                <span class="badge bg-danger" title="{{ n.last_error }}">OFFLINE</span>
+              {% else %}
+                <span class="badge bg-secondary">UNKNOWN</span>
+              {% endif %}
+            </td>
+            <td class="node-os-cell">
+              {% if m.os %}
+                <div>{{ m.os }}</div>
+                <div class="text-muted font-monospace" style="font-size: 0.72rem;">Up: {{ m.uptime or '—' }} &middot; Load: {{ (m.load or [])|join(', ') }}</div>
+              {% else %}
+                <span class="text-muted">Not checked yet</span>
+                {% if n.last_error %}<div class="text-danger" style="font-size: 0.72rem;">{{ n.last_error }}</div>{% endif %}
+              {% endif %}
+            </td>
+            <td class="node-res-cell" style="min-width: 150px;">
+              {% if m.ram_total_gb %}
+                <div>RAM: {{ m.ram_used_gb }}/{{ m.ram_total_gb }} GB ({{ m.ram_pct }}%)</div>
+                <div class="progress mb-1" style="height: 5px;"><div class="progress-bar bg-info" style="width: {{ m.ram_pct }}%;"></div></div>
+                <div>Disk: {{ m.disk_used_gb }}/{{ m.disk_total_gb }} GB ({{ m.disk_pct }}%)</div>
+                <div class="progress" style="height: 5px;"><div class="progress-bar bg-success" style="width: {{ m.disk_pct }}%;"></div></div>
+              {% else %}—{% endif %}
+            </td>
+            <td class="node-counts-cell">
+              {% if m %}
+                <strong>{{ m.users or 0 }}</strong> users / <strong>{{ m.domains or 0 }}</strong> domains
+                {% if m.pending_updates %}<div><span class="badge bg-warning text-dark">{{ m.pending_updates }} APT updates</span></div>{% endif %}
+              {% else %}—{% endif %}
+            </td>
+            <td class="node-svc-cell">
+              {% for svc, st in (m.services or {}).items() %}
+                <span class="badge {% if st == 'active' %}bg-success{% else %}bg-secondary{% endif %} me-1 mb-1" style="font-size: 0.65rem;">{{ svc }}</span>
+              {% endfor %}
+            </td>
+            <td class="text-end pe-3 text-nowrap">
+              <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" onclick="checkSingleNode('{{ n.id }}', this)" title="Check Health">
+                <i class="fas fa-sync-alt fa-xs"></i>
+              </button>
+              <div class="btn-group">
+                <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle py-0 px-2" data-bs-toggle="dropdown">Manage</button>
+                <ul class="dropdown-menu dropdown-menu-end small">
+                  <li><button class="dropdown-item" onclick="runNodeAction('{{ n.id }}','restart_cpanel')">Restart cPanel</button></li>
+                  <li><button class="dropdown-item" onclick="runNodeAction('{{ n.id }}','restart_nginx')">Restart Nginx</button></li>
+                  <li><button class="dropdown-item" onclick="runNodeAction('{{ n.id }}','restart_apache2')">Restart Apache</button></li>
+                  <li><button class="dropdown-item" onclick="runNodeAction('{{ n.id }}','restart_mariadb')">Restart MariaDB</button></li>
+                  <li><button class="dropdown-item" onclick="runNodeAction('{{ n.id }}','restart_isolated_php')">Restart Isolated PHP-FPM</button></li>
+                  <li><hr class="dropdown-divider"></li>
+                  <li><button class="dropdown-item" onclick="runNodeAction('{{ n.id }}','apt_update')">Run apt update</button></li>
+                  <li><a class="dropdown-item" href="http://{{ n.host }}:{{ n.panel_port }}" target="_blank" rel="noopener">Open Remote Panel &nearr;</a></li>
+                </ul>
+              </div>
+              <form method="POST" action="{{ url_for('admin.admin_cluster') }}" class="d-inline mb-0" onsubmit="return confirm('Remove node {{ n.name }} from cluster?');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="action" value="delete_node">
+                <input type="hidden" name="node_id" value="{{ n.id }}">
+                <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2"><i class="fas fa-trash fa-xs"></i></button>
+              </form>
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="7" class="text-center py-4 text-muted">No remote nodes added yet. Click <strong>Add Server Node</strong> to connect another Lite cPanel server.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Add Node Modal -->
+<div class="modal fade" id="addNodeModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <form method="POST" action="{{ url_for('admin.admin_cluster') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="action" value="add_node">
+        <div class="modal-header">
+          <h5 class="modal-title"><i class="fas fa-server me-2 text-primary"></i>Add Remote Lite cPanel Node</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body small">
+          <div class="row g-2 mb-2">
+            <div class="col-md-6">
+              <label class="form-label fw-semibold">Display Name</label>
+              <input type="text" name="name" class="form-control form-control-sm" placeholder="Node EU-1" required>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label fw-semibold">Tags (optional)</label>
+              <input type="text" name="tags" class="form-control form-control-sm" placeholder="production, eu">
+            </div>
+          </div>
+          <div class="row g-2 mb-2">
+            <div class="col-md-6">
+              <label class="form-label fw-semibold">Host / IP</label>
+              <input type="text" name="host" class="form-control form-control-sm font-monospace" placeholder="203.0.113.15" required>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label fw-semibold">SSH Port</label>
+              <input type="number" name="ssh_port" class="form-control form-control-sm" value="22" min="1" max="65535">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label fw-semibold">Panel Port</label>
+              <input type="number" name="panel_port" class="form-control form-control-sm" value="2083" min="1" max="65535">
+            </div>
+          </div>
+          <div class="row g-2 mb-2">
+            <div class="col-md-5">
+              <label class="form-label fw-semibold">SSH User</label>
+              <input type="text" name="ssh_user" class="form-control form-control-sm font-monospace" value="root" required>
+            </div>
+            <div class="col-md-7">
+              <label class="form-label fw-semibold">Authentication</label>
+              <select name="auth_type" class="form-select form-select-sm" onchange="toggleClusterAuth(this.value)">
+                <option value="migration_key">Server Ed25519 Migration Key</option>
+                <option value="password">SSH Password (encrypted at rest)</option>
+                <option value="custom_key">Custom Private Key (encrypted)</option>
+              </select>
+            </div>
+          </div>
+          <div id="clusterPwWrap" class="mb-2 d-none">
+            <label class="form-label fw-semibold">SSH Password</label>
+            <input type="password" name="ssh_password" class="form-control form-control-sm">
+          </div>
+          <div id="clusterKeyWrap" class="mb-2 d-none">
+            <label class="form-label fw-semibold">Private Key (PEM / OpenSSH)</label>
+            <textarea name="custom_key" class="form-control form-control-sm font-monospace" rows="4"></textarea>
+          </div>
+          {% if pubkey_text %}
+          <div id="clusterPubKeyNote" class="alert alert-light border py-2 mb-0">
+            <div class="fw-semibold mb-1">Add this public key to remote <code>/root/.ssh/authorized_keys</code>:</div>
+            <code class="d-block text-break" style="font-size: 0.68rem;">{{ pubkey_text }}</code>
+          </div>
+          {% endif %}
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-sm btn-primary">Add Node</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<script>
+const CSRF_TOKEN = {{ csrf_token() | tojson }};
+const URL_CHECK = {{ url_for('admin.api_cluster_check') | tojson }};
+const URL_ACTION = {{ url_for('admin.api_cluster_action') | tojson }};
+
+function toggleClusterAuth(val) {
+  document.getElementById('clusterPwWrap').classList.toggle('d-none', val !== 'password');
+  document.getElementById('clusterKeyWrap').classList.toggle('d-none', val !== 'custom_key');
+  const note = document.getElementById('clusterPubKeyNote');
+  if (note) note.classList.toggle('d-none', val !== 'migration_key');
+}
+
+async function checkSingleNode(nodeId, btn) {
+  const prev = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin fa-xs"></i>'; }
+  try {
+    const res = await fetch(URL_CHECK, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
+      body: JSON.stringify({ node_id: nodeId })
+    });
+    const data = await res.json();
+    window.location.reload();
+  } catch (e) {
+    alert('Failed to check node: ' + e.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = prev; }
+  }
+}
+
+async function checkAllRemoteNodes(btn) {
+  const rows = document.querySelectorAll('.remote-node-row');
+  if (!rows.length) return;
+  const prev = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i> Checking...';
+  for (const r of rows) {
+    try {
+      await fetch(URL_CHECK, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
+        body: JSON.stringify({ node_id: r.dataset.nodeId })
+      });
+    } catch (e) { }
+  }
+  btn.innerHTML = prev;
+  btn.disabled = false;
+  window.location.reload();
+}
+
+async function runNodeAction(nodeId, action) {
+  if (!confirm(`Run "${action}" on this remote server?`)) return;
+  try {
+    const res = await fetch(URL_ACTION, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
+      body: JSON.stringify({ node_id: nodeId, action })
+    });
+    const data = await res.json();
+    alert(data.message || (data.success ? 'Done.' : 'Failed.'));
+    if (data.success) window.location.reload();
+  } catch (e) {
+    alert('Action error: ' + e.message);
+  }
+}
+</script>
+{% endblock %}
+

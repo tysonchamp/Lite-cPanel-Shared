@@ -8,7 +8,10 @@ import socket
 from cron_mgr import get_cron_jobs, add_cron_job, delete_cron_job, enable_ssl_renewal
 from os_updates_mgr import (get_os_info, load_cached_updates, list_upgradable_packages,
                             get_os_updates_summary, apt_update_stream_generator,
-                            apt_upgrade_stream_generator, trigger_server_reboot)
+                            apt_upgrade_stream_generator, trigger_server_reboot,
+                            AUTOUPDATE_SCHEDULE_PRESETS, get_autoupdate_settings,
+                            save_autoupdate_settings, send_update_notification)
+import logs_mgr
 from backup_mgr import (get_backup_settings, save_backup_settings, trigger_manual_backup,
                         get_local_backups, delete_local_backup,
                         get_backup_schedule_presets, ALLOWED_BACKUP_CRONS,
@@ -520,6 +523,8 @@ def server_updates():
         'server_updates.html',
         os_info=os_info,
         updates_data=cached,
+        autoupdate=get_autoupdate_settings(),
+        autoupdate_presets=AUTOUPDATE_SCHEDULE_PRESETS,
     )
 
 
@@ -573,3 +578,94 @@ def server_updates_reboot():
         return jsonify({'success': False, 'message': 'Please type REBOOT to confirm server restart.'}), 400
     ok, msg = trigger_server_reboot(delay_seconds=2)
     return jsonify({'success': ok, 'message': msg}), (200 if ok else 409)
+
+
+@system_bp.route('/server-updates/auto-settings', methods=['POST'])
+@login_required
+@admin_required
+def server_updates_auto_settings():
+    ok, msg = save_autoupdate_settings({
+        'enabled': request.form.get('enabled') == '1',
+        'schedule_preset': request.form.get('schedule_preset', 'daily_03'),
+        'include_kernel': request.form.get('include_kernel') == '1',
+        'auto_reboot': request.form.get('auto_reboot') == '1',
+        'reboot_window_hour': request.form.get('reboot_window_hour', 3),
+        'telegram_bot_token': request.form.get('telegram_bot_token', ''),
+        'telegram_chat_id': request.form.get('telegram_chat_id', ''),
+        'notify_email': request.form.get('notify_email', ''),
+        'smtp_host': request.form.get('smtp_host', ''),
+        'smtp_port': request.form.get('smtp_port', 587),
+        'smtp_user': request.form.get('smtp_user', ''),
+        'smtp_pass': request.form.get('smtp_pass', ''),
+        'smtp_tls': request.form.get('smtp_tls') == '1',
+    })
+    flash(msg, 'success' if ok else 'danger')
+    return redirect(url_for('system.server_updates') + '#autoUpdateCard')
+
+
+@system_bp.route('/server-updates/test-notify', methods=['POST'])
+@login_required
+@admin_required
+def server_updates_test_notify():
+    ok, msg = send_update_notification(
+        'Lite cPanel Test Notification',
+        f'OS Auto-Update notifications are working on {socket.gethostname()}.',
+    )
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 400)
+
+
+@system_bp.route('/admin/logs')
+@login_required
+@admin_required
+def live_logs():
+    sources = logs_mgr.get_available_log_sources()
+    selected = (request.args.get('source') or (sources[0]['id'] if sources else '')).strip()
+    return render_template('live_logs.html', sources=sources, selected_source=selected)
+
+
+@system_bp.route('/api/admin/logs/tail')
+@login_required
+@admin_required
+def live_logs_tail():
+    source_id = request.args.get('source', '')
+    lines = request.args.get('lines', 200)
+    search = request.args.get('q', '')
+    level = request.args.get('level', 'all')
+    ok, msg, log_lines = logs_mgr.tail_log_source(source_id, lines=lines, search=search, level=level)
+    return jsonify({'success': ok, 'message': msg, 'lines': log_lines}), (200 if ok else 400)
+
+
+@system_bp.route('/api/admin/logs/stream')
+@login_required
+@admin_required
+def live_logs_stream():
+    source_id = request.args.get('source', '')
+    lines = request.args.get('lines', 120)
+    search = request.args.get('q', '')
+    level = request.args.get('level', 'all')
+    return _os_updates_stream_response(
+        logs_mgr.stream_log_source(source_id, lines=lines, search=search, level=level)
+    )
+
+
+@system_bp.route('/api/admin/logs/download')
+@login_required
+@admin_required
+def live_logs_download():
+    source_id = request.args.get('source', '')
+    src = logs_mgr.resolve_log_source(source_id)
+    if not src:
+        flash('Invalid log source.', 'danger')
+        return redirect(url_for('system.live_logs'))
+    if src['type'] == 'file' and os.path.isfile(src['target']) and not os.path.islink(src['target']):
+        return send_file(src['target'], as_attachment=True, download_name=os.path.basename(src['target']))
+    ok, msg, log_lines = logs_mgr.tail_log_source(source_id, lines=1000)
+    if not ok:
+        flash(msg, 'danger')
+        return redirect(url_for('system.live_logs', source=source_id))
+    safe_name = os.path.basename(src['target']).replace(' ', '_') + '.log'
+    return Response(
+        "\n".join(log_lines) + "\n",
+        mimetype='text/plain',
+        headers={'Content-Disposition': f'attachment; filename="{safe_name}"'},
+    )

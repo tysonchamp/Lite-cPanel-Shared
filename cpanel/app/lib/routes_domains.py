@@ -245,3 +245,104 @@ def save_vhost():
         flash(str(e), "danger")
 
     return redirect(back_url)
+
+
+@domains_bp.route('/domains/rules', methods=['GET', 'POST'])
+@login_required
+def domain_rules():
+    import webrules_mgr
+
+    role = session.get('role')
+    username = session.get('username')
+    owned_vhosts = get_virtual_hosts(role, username)
+    owned_domains = [v['domain'] for v in owned_vhosts]
+
+    if not owned_domains:
+        flash("No web domains found for this account yet.", "info")
+        return redirect(url_for('domains.domains'))
+
+    selected_domain = (request.values.get('domain') or owned_domains[0]).strip().lower()
+    if selected_domain not in owned_domains:
+        flash("Access denied: you do not own that domain.", "danger")
+        return redirect(url_for('domains.domain_rules', domain=owned_domains[0]))
+
+    active_tab = (request.values.get('tab') or 'redirects').strip().lower()
+    if active_tab not in ('redirects', 'errors', 'hotlink', 'auth', 'maintenance'):
+        active_tab = 'redirects'
+
+    if request.method == 'POST':
+        action = (request.form.get('action') or '').strip()
+        if action == 'add_redirect':
+            ok, msg = webrules_mgr.add_redirect(
+                selected_domain,
+                request.form.get('source_path', ''),
+                request.form.get('target_url', ''),
+                status_code=request.form.get('status_code', 301),
+                preserve_query=(request.form.get('preserve_query') == '1'),
+            )
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'delete_redirect':
+            ok, msg = webrules_mgr.delete_redirect(
+                selected_domain,
+                request.form.get('source_path', ''),
+            )
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'save_errors':
+            ok, msg = webrules_mgr.save_error_pages(selected_domain, request.form)
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'save_hotlink':
+            ok, msg = webrules_mgr.save_hotlink_protection(
+                selected_domain,
+                enabled=(request.form.get('hotlink_enabled') == '1'),
+                extensions=request.form.get('extensions', ''),
+                allowed_domains_raw=request.form.get('allowed_domains', ''),
+                allow_empty_referer=(request.form.get('allow_empty_referer') == '1'),
+            )
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'add_auth_user':
+            ok, msg = webrules_mgr.add_protected_dir_user(
+                selected_domain,
+                request.form.get('dir_path', ''),
+                request.form.get('realm', 'Restricted Area'),
+                request.form.get('auth_user', ''),
+                request.form.get('auth_password', ''),
+            )
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'remove_auth_user':
+            ok, msg = webrules_mgr.remove_protected_dir_user(
+                selected_domain,
+                request.form.get('dir_path', ''),
+                auth_user=(request.form.get('auth_user') or '').strip() or None,
+            )
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'save_maintenance':
+            ok, msg = webrules_mgr.save_maintenance_mode(
+                selected_domain,
+                enabled=(request.form.get('maintenance_enabled') == '1'),
+                message=request.form.get('maintenance_message', ''),
+                retry_after=request.form.get('retry_after', 3600),
+            )
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'toggle_maintenance':
+            cur = webrules_mgr.get_domain_rules(selected_domain)['maintenance']
+            next_en = request.form.get('enable') == '1'
+            ok, msg = webrules_mgr.save_maintenance_mode(
+                selected_domain,
+                enabled=next_en,
+                message=cur.get('message', ''),
+                retry_after=cur.get('retry_after', 3600),
+            )
+            flash(msg, 'success' if ok else 'danger')
+            if request.form.get('return_to') == 'domains':
+                return redirect(url_for('domains.domains'))
+        return redirect(url_for('domains.domain_rules', domain=selected_domain, tab=active_tab))
+
+    rules = webrules_mgr.get_domain_rules(selected_domain)
+    return render_template(
+        'domain_rules.html',
+        owned_domains=owned_domains,
+        selected_domain=selected_domain,
+        active_tab=active_tab,
+        rules=rules,
+        error_codes=webrules_mgr.ERROR_CODES,
+    )

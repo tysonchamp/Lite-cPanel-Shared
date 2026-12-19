@@ -1,0 +1,490 @@
+{% extends 'base.html' %}
+{% block title %}Login Security &amp; Audit Log - Lite cPanel{% endblock %}
+{% block header_title %}Brute-Force Protection &amp; Login Audit{% endblock %}
+
+{% block content %}
+<!-- Top Summary Row -->
+<div class="row g-3 mb-4">
+  <div class="col-md-3 col-sm-6">
+    <div class="card h-100">
+      <div class="card-body">
+        <small class="text-uppercase text-muted fw-bold d-block" style="font-size: 0.7rem;">Successful Logins (24h)</small>
+        <div class="fs-4 fw-bold text-success mt-1">{{ summary.success_24h }}</div>
+        <div class="small text-muted">Authenticated panel sessions</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-3 col-sm-6">
+    <div class="card h-100">
+      <div class="card-body">
+        <small class="text-uppercase text-muted fw-bold d-block" style="font-size: 0.7rem;">Failed Logins (24h)</small>
+        <div class="fs-4 fw-bold {% if summary.failed_24h > 0 %}text-warning{% else %}text-dark{% endif %} mt-1">{{ summary.failed_24h }}</div>
+        <div class="small text-muted">{{ summary.blocked_24h }} blocked attempt(s)</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-3 col-sm-6">
+    <div class="card h-100">
+      <div class="card-body">
+        <small class="text-uppercase text-muted fw-bold d-block" style="font-size: 0.7rem;">Active IP Bans</small>
+        <div class="fs-4 fw-bold {% if summary.active_bans > 0 %}text-danger{% else %}text-success{% endif %} mt-1">{{ summary.active_bans }}</div>
+        <div class="small text-muted">
+          {% if summary.csf_installed %}
+            <span class="badge bg-success-subtle text-success border">CSF Sync Ready</span>
+          {% else %}
+            <span class="badge bg-light text-dark border">Panel-Level Ban</span>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-3 col-sm-6">
+    <div class="card h-100">
+      <div class="card-body">
+        <small class="text-uppercase text-muted fw-bold d-block" style="font-size: 0.7rem;">IP Allowlist ({{ 'ON' if settings.admin_ip_allowlist_enabled else 'OFF' }})</small>
+        <div class="fs-4 fw-bold mt-1">{{ summary.allowlist_count }}</div>
+        <div class="small text-muted font-monospace text-truncate" title="Your IP: {{ client_ip }}">Your IP: {{ client_ip }}</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Tabs -->
+<ul class="nav nav-tabs mb-3" role="tablist">
+  <li class="nav-item">
+    <a class="nav-link {% if active_tab == 'audit' %}active fw-semibold{% endif %}" href="{{ url_for('admin.admin_security', tab='audit') }}">
+      <i class="fas fa-history me-1 text-primary"></i> Login Audit Log
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if active_tab == 'bans' %}active fw-semibold{% endif %}" href="{{ url_for('admin.admin_security', tab='bans') }}">
+      <i class="fas fa-ban me-1 text-danger"></i> Active Bans
+      {% if summary.active_bans > 0 %}<span class="badge bg-danger ms-1">{{ summary.active_bans }}</span>{% endif %}
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if active_tab == 'allowlist' %}active fw-semibold{% endif %}" href="{{ url_for('admin.admin_security', tab='allowlist') }}">
+      <i class="fas fa-shield-alt me-1 text-success"></i> IP Allowlist
+      {% if settings.admin_ip_allowlist_enabled %}<span class="badge bg-success ms-1">ON</span>{% endif %}
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if active_tab == 'settings' %}active fw-semibold{% endif %}" href="{{ url_for('admin.admin_security', tab='settings') }}">
+      <i class="fas fa-sliders-h me-1 text-secondary"></i> Brute-Force &amp; Fail2ban
+    </a>
+  </li>
+</ul>
+
+{% if active_tab == 'audit' %}
+<div class="card">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <form method="GET" action="{{ url_for('admin.admin_security') }}" class="d-flex flex-wrap align-items-center gap-2 mb-0">
+      <input type="hidden" name="tab" value="audit">
+      <select name="event" class="form-select form-select-sm" style="width: 190px;" onchange="this.form.submit()">
+        <option value="all" {% if event_filter == 'all' %}selected{% endif %}>All Events</option>
+        <option value="login_success" {% if event_filter == 'login_success' %}selected{% endif %}>Successful Login</option>
+        <option value="login_failed" {% if event_filter == 'login_failed' %}selected{% endif %}>Failed Login</option>
+        <option value="login_blocked_ban" {% if event_filter == 'login_blocked_ban' %}selected{% endif %}>Blocked (Banned)</option>
+        <option value="login_blocked_allowlist" {% if event_filter == 'login_blocked_allowlist' %}selected{% endif %}>Blocked (Allowlist)</option>
+        <option value="auto_ban" {% if event_filter == 'auto_ban' %}selected{% endif %}>Auto Ban</option>
+        <option value="manual_ban" {% if event_filter == 'manual_ban' %}selected{% endif %}>Manual Ban</option>
+        <option value="manual_unban" {% if event_filter == 'manual_unban' %}selected{% endif %}>Unban</option>
+        <option value="logout" {% if event_filter == 'logout' %}selected{% endif %}>Logout</option>
+      </select>
+      <input type="text" name="q" class="form-control form-control-sm" style="width: 210px;" value="{{ search }}" placeholder="Search user, IP, or detail...">
+      <button type="submit" class="btn btn-sm btn-outline-primary"><i class="fas fa-search"></i></button>
+    </form>
+    <div class="d-flex gap-2">
+      <form method="POST" action="{{ url_for('admin.admin_security') }}" class="mb-0" onsubmit="return confirm('Delete audit entries older than 30 days?');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="tab" value="audit">
+        <input type="hidden" name="action" value="clear_logs">
+        <input type="hidden" name="older_than_days" value="30">
+        <button type="submit" class="btn btn-sm btn-outline-secondary">Prune &gt;30d</button>
+      </form>
+      <form method="POST" action="{{ url_for('admin.admin_security') }}" class="mb-0" onsubmit="return confirm('Clear ALL login audit logs?');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="tab" value="audit">
+        <input type="hidden" name="action" value="clear_logs">
+        <button type="submit" class="btn btn-sm btn-outline-danger">Clear All</button>
+      </form>
+    </div>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0 small">
+        <thead>
+          <tr>
+            <th class="ps-3">Time</th>
+            <th>Event</th>
+            <th>User</th>
+            <th>IP Address</th>
+            <th>Detail / Agent</th>
+            <th class="text-end pe-3">Quick Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in audit_logs %}
+          <tr>
+            <td class="ps-3 font-monospace text-muted text-nowrap">{{ row.timestamp | datetimeformat }}</td>
+            <td>
+              {% if row.event_type == 'login_success' %}
+                <span class="badge bg-success">Login OK</span>
+              {% elif row.event_type == 'login_failed' %}
+                <span class="badge bg-warning text-dark">Failed</span>
+              {% elif row.event_type == 'login_blocked_ban' %}
+                <span class="badge bg-danger">Blocked (Ban)</span>
+              {% elif row.event_type == 'login_blocked_allowlist' %}
+                <span class="badge bg-danger">Blocked (Allowlist)</span>
+              {% elif row.event_type == 'auto_ban' %}
+                <span class="badge bg-dark">Auto Ban</span>
+              {% elif row.event_type == 'manual_ban' %}
+                <span class="badge bg-dark">Manual Ban</span>
+              {% elif row.event_type == 'manual_unban' %}
+                <span class="badge bg-info text-dark">Unbanned</span>
+              {% elif row.event_type == 'logout' %}
+                <span class="badge bg-light text-dark border">Logout</span>
+              {% else %}
+                <span class="badge bg-secondary">{{ row.event_type }}</span>
+              {% endif %}
+            </td>
+            <td class="fw-semibold">
+              {{ row.username or '—' }}
+              {% if row.role %}<span class="badge bg-light text-dark border ms-1" style="font-size: 0.65rem;">{{ row.role }}</span>{% endif %}
+            </td>
+            <td class="font-monospace">{{ row.ip }}</td>
+            <td>
+              <div>{{ row.detail or '—' }}</div>
+              {% if row.user_agent %}<div class="text-muted text-truncate" style="max-width: 280px; font-size: 0.72rem;" title="{{ row.user_agent }}">{{ row.user_agent }}</div>{% endif %}
+            </td>
+            <td class="text-end pe-3 text-nowrap">
+              {% if row.ip and row.ip != '127.0.0.1' and row.ip != '::1' %}
+                <form method="POST" action="{{ url_for('admin.admin_security') }}" class="d-inline mb-0" onsubmit="return confirm('Ban IP {{ row.ip }} for 60 minutes?');">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="tab" value="audit">
+                  <input type="hidden" name="action" value="ban_ip">
+                  <input type="hidden" name="ip" value="{{ row.ip }}">
+                  <input type="hidden" name="duration_minutes" value="60">
+                  <input type="hidden" name="reason" value="Banned from Login Audit">
+                  <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2" title="Ban {{ row.ip }}"><i class="fas fa-ban fa-xs"></i></button>
+                </form>
+                <form method="POST" action="{{ url_for('admin.admin_security') }}" class="d-inline mb-0">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="tab" value="allowlist">
+                  <input type="hidden" name="action" value="add_allowlist">
+                  <input type="hidden" name="entry" value="{{ row.ip }}">
+                  <input type="hidden" name="label" value="Added from Login Audit">
+                  <button type="submit" class="btn btn-sm btn-outline-success py-0 px-2" title="Allowlist {{ row.ip }}"><i class="fas fa-check fa-xs"></i></button>
+                </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="6" class="text-center py-5 text-muted">No login audit entries found.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{% elif active_tab == 'bans' %}
+<div class="card mb-4">
+  <div class="card-header"><i class="fas fa-ban text-danger me-2"></i>Manually Ban IP Address</div>
+  <div class="card-body">
+    <form method="POST" action="{{ url_for('admin.admin_security') }}" class="row g-2 align-items-end">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="tab" value="bans">
+      <input type="hidden" name="action" value="ban_ip">
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold">IP Address</label>
+        <input type="text" name="ip" class="form-control form-control-sm font-monospace" placeholder="203.0.113.25" required>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold">Duration</label>
+        <select name="duration_minutes" class="form-select form-select-sm">
+          <option value="15">15 Minutes</option>
+          <option value="60" selected>1 Hour</option>
+          <option value="360">6 Hours</option>
+          <option value="1440">24 Hours</option>
+          <option value="10080">7 Days</option>
+          <option value="0">Permanent</option>
+        </select>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label small fw-semibold">Reason</label>
+        <input type="text" name="reason" class="form-control form-control-sm" placeholder="Suspicious brute-force activity">
+      </div>
+      <div class="col-md-2">
+        <button type="submit" class="btn btn-sm btn-danger w-100"><i class="fas fa-ban me-1"></i>Ban IP</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header"><i class="fas fa-list me-2 text-primary"></i>Currently Banned IPs ({{ banned_ips|length }})</div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0 small">
+        <thead>
+          <tr>
+            <th class="ps-3">IP Address</th>
+            <th>Source</th>
+            <th>Reason</th>
+            <th>Attempts</th>
+            <th>Expires</th>
+            <th>Firewall</th>
+            <th class="text-end pe-3">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for b in banned_ips %}
+          <tr>
+            <td class="ps-3 font-monospace fw-bold text-danger">{{ b.ip }}</td>
+            <td><span class="badge {% if b.source == 'auto' %}bg-warning text-dark{% else %}bg-secondary{% endif %}">{{ b.source|upper }}</span></td>
+            <td>{{ b.reason or '—' }}</td>
+            <td>{{ b.attempts }}</td>
+            <td>
+              {% if b.expires_at %}
+                <span class="font-monospace">{{ b.expires_at | datetimeformat }}</span>
+                <div class="text-muted" style="font-size: 0.72rem;">~{{ (b.remaining_seconds // 60) + 1 }} min left</div>
+              {% else %}
+                <span class="badge bg-danger">Permanent</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if b.csf_synced %}
+                <span class="badge bg-success-subtle text-success border">CSF Denied</span>
+              {% else %}
+                <span class="badge bg-light text-dark border">Panel Only</span>
+              {% endif %}
+            </td>
+            <td class="text-end pe-3">
+              <form method="POST" action="{{ url_for('admin.admin_security') }}" class="mb-0">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="tab" value="bans">
+                <input type="hidden" name="action" value="unban_ip">
+                <input type="hidden" name="ip" value="{{ b.ip }}">
+                <button type="submit" class="btn btn-sm btn-outline-success py-0 px-2"><i class="fas fa-unlock me-1"></i>Unban</button>
+              </form>
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="7" class="text-center py-5 text-muted">No IPs are currently banned.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{% elif active_tab == 'allowlist' %}
+<div class="card mb-4">
+  <div class="card-body d-flex flex-wrap justify-content-between align-items-center gap-3">
+    <div>
+      <div class="fw-bold mb-1">
+        <i class="fas fa-shield-alt me-2 {% if settings.admin_ip_allowlist_enabled %}text-success{% else %}text-muted{% endif %}"></i>
+        IP Allowlist Enforcement:
+        {% if settings.admin_ip_allowlist_enabled %}
+          <span class="badge bg-success">ENABLED ({{ 'Admin Only' if settings.allowlist_scope == 'admin_only' else 'Entire Panel :2083' }})</span>
+        {% else %}
+          <span class="badge bg-secondary">DISABLED</span>
+        {% endif %}
+      </div>
+      <div class="small text-muted">
+        Your current IP: <code class="fw-bold">{{ client_ip }}</code>
+        {% if current_ip_allowed %}
+          <span class="badge bg-success-subtle text-success border ms-1">Allowed</span>
+        {% else %}
+          <span class="badge bg-warning text-dark ms-1">Not in Allowlist</span>
+        {% endif %}
+      </div>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      {% if not current_ip_allowed %}
+      <form method="POST" action="{{ url_for('admin.admin_security') }}" class="mb-0">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="tab" value="allowlist">
+        <input type="hidden" name="action" value="add_allowlist">
+        <input type="hidden" name="entry" value="{{ client_ip }}">
+        <input type="hidden" name="label" value="Current Admin IP">
+        <button type="submit" class="btn btn-sm btn-outline-success"><i class="fas fa-plus me-1"></i>Add My Current IP</button>
+      </form>
+      {% endif %}
+      <form method="POST" action="{{ url_for('admin.admin_security') }}" class="mb-0">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="tab" value="allowlist">
+        <input type="hidden" name="action" value="toggle_allowlist_enforcement">
+        <input type="hidden" name="admin_ip_allowlist_enabled" value="{{ '0' if settings.admin_ip_allowlist_enabled else '1' }}">
+        <button type="submit" class="btn btn-sm {% if settings.admin_ip_allowlist_enabled %}btn-outline-danger{% else %}btn-success{% endif %}">
+          {% if settings.admin_ip_allowlist_enabled %}Disable Enforcement{% else %}Enable Enforcement{% endif %}
+        </button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div class="card mb-4">
+  <div class="card-header"><i class="fas fa-plus-circle text-primary me-2"></i>Add Trusted IP or CIDR Range</div>
+  <div class="card-body">
+    <form method="POST" action="{{ url_for('admin.admin_security') }}" class="row g-2 align-items-end">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="tab" value="allowlist">
+      <input type="hidden" name="action" value="add_allowlist">
+      <div class="col-md-4">
+        <label class="form-label small fw-semibold">IPv4 / IPv6 or CIDR</label>
+        <input type="text" name="entry" class="form-control form-control-sm font-monospace" placeholder="203.0.113.10 or 10.0.0.0/8" required>
+      </div>
+      <div class="col-md-6">
+        <label class="form-label small fw-semibold">Label / Description</label>
+        <input type="text" name="label" class="form-control form-control-sm" placeholder="Office Static IP / VPN">
+      </div>
+      <div class="col-md-2">
+        <button type="submit" class="btn btn-sm btn-primary w-100"><i class="fas fa-plus me-1"></i>Add Entry</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header"><i class="fas fa-check-circle text-success me-2"></i>Trusted Allowlist Entries ({{ allowlist|length }})</div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0 small">
+        <thead>
+          <tr>
+            <th class="ps-3">IP / CIDR</th>
+            <th>Label</th>
+            <th>Added By</th>
+            <th>Added At</th>
+            <th class="text-end pe-3">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for e in allowlist %}
+          <tr>
+            <td class="ps-3 font-monospace fw-bold">
+              {{ e.entry }}
+              {% if e.entry == client_ip %}<span class="badge bg-info text-dark ms-1">You</span>{% endif %}
+            </td>
+            <td>{{ e.label or '—' }}</td>
+            <td>{{ e.added_by or 'admin' }}</td>
+            <td class="font-monospace text-muted">{{ e.added_at | datetimeformat }}</td>
+            <td class="text-end pe-3">
+              <form method="POST" action="{{ url_for('admin.admin_security') }}" class="mb-0" onsubmit="return confirm('Remove {{ e.entry }} from the allowlist?');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="tab" value="allowlist">
+                <input type="hidden" name="action" value="remove_allowlist">
+                <input type="hidden" name="entry" value="{{ e.entry }}">
+                <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2"><i class="fas fa-trash fa-xs"></i></button>
+              </form>
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="5" class="text-center py-5 text-muted">No allowlist entries yet. Add your IP before enabling enforcement.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{% else %}
+<div class="row g-4">
+  <div class="col-lg-7">
+    <div class="card">
+      <div class="card-header"><i class="fas fa-sliders-h me-2 text-primary"></i>Brute-Force &amp; IP Restriction Settings</div>
+      <div class="card-body">
+        <form method="POST" action="{{ url_for('admin.admin_security') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="tab" value="settings">
+          <input type="hidden" name="action" value="save_settings">
+
+          <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" name="brute_force_enabled" value="1" id="bfEnabled" {% if settings.brute_force_enabled %}checked{% endif %}>
+            <label class="form-check-label fw-semibold" for="bfEnabled">Enable Brute-Force Protection (Auto-Ban Repeat Offenders)</label>
+          </div>
+
+          <div class="row g-3 mb-3">
+            <div class="col-md-4">
+              <label class="form-label small fw-semibold">Max Failed Attempts</label>
+              <input type="number" name="max_attempts" class="form-control form-control-sm" min="2" max="50" value="{{ settings.max_attempts }}">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-semibold">Window (Minutes)</label>
+              <input type="number" name="window_minutes" class="form-control form-control-sm" min="1" max="1440" value="{{ settings.window_minutes }}">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-semibold">Ban Duration (Min, 0=Perm)</label>
+              <input type="number" name="ban_duration_minutes" class="form-control form-control-sm" min="0" max="43200" value="{{ settings.ban_duration_minutes }}">
+            </div>
+          </div>
+
+          <hr>
+
+          <div class="form-check form-switch mb-2">
+            <input class="form-check-input" type="checkbox" name="csf_ban_enabled" value="1" id="csfBan" {% if settings.csf_ban_enabled %}checked{% endif %}>
+            <label class="form-check-label small fw-semibold" for="csfBan">Sync Auto/Manual Bans to CSF Firewall (<code>csf -td / -d</code>)</label>
+          </div>
+          <div class="form-check form-switch mb-2">
+            <input class="form-check-input" type="checkbox" name="auto_whitelist_on_login" value="1" id="autoWl" {% if settings.auto_whitelist_on_login %}checked{% endif %}>
+            <label class="form-check-label small" for="autoWl">Temporarily whitelist IP in CSF for 1h after valid login</label>
+          </div>
+          <div class="form-check form-switch mb-2">
+            <input class="form-check-input" type="checkbox" name="fail2ban_log_enabled" value="1" id="f2bLog" {% if settings.fail2ban_log_enabled %}checked{% endif %}>
+            <label class="form-check-label small" for="f2bLog">Write Fail2ban-compatible auth log (<code>{{ fail2ban_snippets.log_path }}</code>)</label>
+          </div>
+          <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" name="trust_proxy_headers" value="1" id="trustProxy" {% if settings.trust_proxy_headers %}checked{% endif %}>
+            <label class="form-check-label small" for="trustProxy">Trust Reverse-Proxy Headers (<code>CF-Connecting-IP</code> / <code>X-Forwarded-For</code>)</label>
+            <div class="form-text text-warning">Only enable if port 2083 is strictly behind Cloudflare or a trusted reverse proxy.</div>
+          </div>
+
+          <hr>
+
+          <div class="form-check form-switch mb-2">
+            <input class="form-check-input" type="checkbox" name="admin_ip_allowlist_enabled" value="1" id="wlEnforce" {% if settings.admin_ip_allowlist_enabled %}checked{% endif %}>
+            <label class="form-check-label small fw-semibold" for="wlEnforce">Enforce IP Allowlist Restriction</label>
+          </div>
+          <div class="row g-3 mb-3">
+            <div class="col-md-6">
+              <label class="form-label small fw-semibold">Allowlist Scope</label>
+              <select name="allowlist_scope" class="form-select form-select-sm">
+                <option value="admin_only" {% if settings.allowlist_scope == 'admin_only' %}selected{% endif %}>Admin Logins &amp; Admin Sessions Only</option>
+                <option value="all_panel" {% if settings.allowlist_scope == 'all_panel' %}selected{% endif %}>Entire Panel (:2083, except Git webhooks)</option>
+              </select>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label small fw-semibold">Audit Log Retention (Days)</label>
+              <input type="number" name="retention_days" class="form-control form-control-sm" min="1" max="3650" value="{{ settings.retention_days }}">
+            </div>
+          </div>
+
+          <button type="submit" class="btn btn-primary"><i class="fas fa-save me-1"></i> Save Security Settings</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-5">
+    <div class="card">
+      <div class="card-header"><i class="fas fa-terminal me-2 text-secondary"></i>Optional Fail2ban Integration</div>
+      <div class="card-body small">
+        <p class="text-muted mb-2">Lite cPanel writes structured auth failures to <code>{{ fail2ban_snippets.log_path }}</code>. If you run Fail2ban alongside or instead of CSF, use these configs:</p>
+        <div class="fw-semibold mb-1"><code>/etc/fail2ban/filter.d/lite-cpanel.conf</code></div>
+        <pre class="bg-dark text-light rounded p-2 mb-3" style="font-size: 0.74rem;">{{ fail2ban_snippets.filter_conf }}</pre>
+        <div class="fw-semibold mb-1"><code>/etc/fail2ban/jail.d/lite-cpanel.local</code></div>
+        <pre class="bg-dark text-light rounded p-2 mb-0" style="font-size: 0.74rem;">{{ fail2ban_snippets.jail_conf }}</pre>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

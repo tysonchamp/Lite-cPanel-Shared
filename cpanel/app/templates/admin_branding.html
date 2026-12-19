@@ -1,0 +1,126 @@
+{% extends 'base.html' %}
+{% block title %}White-Label Branding &amp; Theme - {{ branding.panel_name if branding is defined else 'Lite cPanel' }}{% endblock %}
+{% block header_title %}Branding &amp; Dark Mode{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+  <div class="col-lg-7">
+    <div class="card">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span><i class="fas fa-palette me-2 text-primary"></i>White-Label Branding Settings</span>
+        <form method="POST" action="{{ url_for('admin.admin_branding') }}" class="mb-0" onsubmit="return confirm('Reset branding and logo back to defaults?');">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="action" value="reset">
+          <button type="submit" class="btn btn-sm btn-outline-secondary">Reset Defaults</button>
+        </form>
+      </div>
+      <div class="card-body">
+        <form method="POST" action="{{ url_for('admin.admin_branding') }}" enctype="multipart/form-data">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="action" value="save">
+
+          <div class="row g-3 mb-3">
+            <div class="col-md-7">
+              <label class="form-label small fw-semibold">Panel Brand Name</label>
+              <input type="text" name="panel_name" class="form-control form-control-sm" value="{{ bcfg.panel_name }}" maxlength="60" required oninput="updateBrandPreview()">
+            </div>
+            <div class="col-md-5">
+              <label class="form-label small fw-semibold">Default Theme</label>
+              <select name="default_theme" class="form-select form-select-sm">
+                <option value="light" {% if bcfg.default_theme == 'light' %}selected{% endif %}>Light Mode</option>
+                <option value="dark" {% if bcfg.default_theme == 'dark' %}selected{% endif %}>Dark Mode</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="row g-3 mb-3">
+            <div class="col-md-5">
+              <label class="form-label small fw-semibold">Accent Color</label>
+              <div class="input-group input-group-sm">
+                <input type="color" id="accentPicker" class="form-control form-control-color" value="{{ bcfg.accent_color }}" oninput="document.getElementById('accentHex').value = this.value; updateBrandPreview();">
+                <input type="text" name="accent_color" id="accentHex" class="form-control font-monospace" value="{{ bcfg.accent_color }}" pattern="^#[0-9a-fA-F]{6}$" required oninput="if(/^#[0-9a-fA-F]{6}$/.test(this.value)){document.getElementById('accentPicker').value=this.value; updateBrandPreview();}">
+              </div>
+            </div>
+            <div class="col-md-7">
+              <label class="form-label small fw-semibold">Quick Presets</label>
+              <div class="d-flex flex-wrap gap-2 pt-1">
+                {% for clr in ['#2563eb', '#0d9488', '#7c3aed', '#e11d48', '#ea580c', '#059669'] %}
+                <button type="button" class="btn btn-sm rounded-circle p-0 border" style="width: 24px; height: 24px; background: {{ clr }};" onclick="document.getElementById('accentPicker').value='{{ clr }}'; document.getElementById('accentHex').value='{{ clr }}'; updateBrandPreview();" title="{{ clr }}"></button>
+                {% endfor %}
+              </div>
+            </div>
+          </div>
+
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Login Heading</label>
+            <input type="text" name="login_title" class="form-control form-control-sm" value="{{ bcfg.login_title }}" maxlength="80" oninput="updateBrandPreview()">
+          </div>
+
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Login Banner / Welcome Message</label>
+            <textarea name="login_banner" class="form-control form-control-sm" rows="2" maxlength="240" oninput="updateBrandPreview()">{{ bcfg.login_banner }}</textarea>
+          </div>
+
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Footer Text</label>
+            <input type="text" name="footer_text" class="form-control form-control-sm" value="{{ bcfg.footer_text }}" maxlength="140">
+          </div>
+
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Custom Logo (PNG, JPEG, or WEBP — max 2 MB)</label>
+            <input type="file" name="logo_file" class="form-control form-control-sm" accept="image/png,image/jpeg,image/webp">
+            {% if bcfg.has_custom_logo %}
+            <div class="form-check mt-2">
+              <input class="form-check-input" type="checkbox" name="remove_logo" value="1" id="rmLogo">
+              <label class="form-check-label small text-danger" for="rmLogo">Remove current custom logo</label>
+            </div>
+            {% endif %}
+          </div>
+
+          <button type="submit" class="btn btn-primary"><i class="fas fa-save me-1"></i> Save Branding</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-5">
+    <div class="card">
+      <div class="card-header"><i class="fas fa-eye me-2 text-info"></i>Login Screen Preview</div>
+      <div class="card-body rounded-bottom" id="brandPreviewBg" style="background: radial-gradient(circle at 20% 20%, {{ bcfg.accent_color }} 0%, #0f172a 55%, #020617 100%); padding: 34px 20px;">
+        <div class="rounded-4 p-4 mx-auto bg-white text-dark shadow" style="max-width: 310px;">
+          <div class="text-center mb-3">
+            <div class="d-inline-block px-3 py-2 rounded-3 bg-light border mb-2">
+              {% if bcfg.has_custom_logo %}
+                <img src="{{ url_for('serve_branding_logo', v=bcfg.updated_at) }}" alt="{{ bcfg.panel_name }}" style="max-width: 130px; max-height: 44px; display: block;">
+              {% else %}
+                <img src="{{ url_for('static', filename='logo.png') }}" alt="Logo" style="width: 118px; display: block;">
+              {% endif %}
+            </div>
+            <h6 class="fw-bold mb-1" id="pvTitle">{{ bcfg.login_title }}</h6>
+            <div class="small text-muted" id="pvBanner">{{ bcfg.login_banner }}</div>
+          </div>
+          <button type="button" class="btn w-100 text-white fw-semibold btn-sm" id="pvBtn" style="background: {{ bcfg.accent_color }};">Sign In</button>
+          <div class="text-center text-muted mt-2" style="font-size: 0.7rem;" id="pvName">{{ bcfg.panel_name }}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+function updateBrandPreview() {
+  const name = document.querySelector('[name="panel_name"]').value || 'Lite cPanel';
+  const title = document.querySelector('[name="login_title"]').value || 'Welcome Back';
+  const banner = document.querySelector('[name="login_banner"]').value || '';
+  const clr = document.getElementById('accentHex').value || '#2563eb';
+  document.getElementById('pvTitle').textContent = title;
+  document.getElementById('pvBanner').textContent = banner;
+  document.getElementById('pvName').textContent = name;
+  if (/^#[0-9a-fA-F]{6}$/.test(clr)) {
+    document.getElementById('pvBtn').style.background = clr;
+    document.getElementById('brandPreviewBg').style.background = `radial-gradient(circle at 20% 20%, ${clr} 0%, #0f172a 55%, #020617 100%)`;
+  }
+}
+</script>
+{% endblock %}
+

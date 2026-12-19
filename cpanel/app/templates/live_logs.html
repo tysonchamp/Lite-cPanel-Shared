@@ -1,0 +1,303 @@
+{% extends 'base.html' %}
+{% block title %}Live Log Streaming &amp; Search - {{ branding.panel_name if branding is defined else 'Lite cPanel' }}{% endblock %}
+{% block header_title %}Live Log Streaming &amp; Search{% endblock %}
+
+{% block content %}
+<div class="row g-3">
+  <!-- Log Sources List -->
+  <div class="col-lg-3">
+    <div class="card h-100">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span class="fw-bold"><i class="fas fa-stream me-2 text-primary"></i>Log Sources</span>
+        <span class="badge bg-light text-dark border">{{ sources|length }}</span>
+      </div>
+      <div class="card-body p-2" style="max-height: 70vh; overflow-y: auto;">
+        <input type="text" class="form-control form-control-sm mb-2" placeholder="Filter sources..." oninput="filterLogSources(this.value)">
+        {% set ns = namespace(last_group='') %}
+        <div id="logSourcesList">
+        {% for s in sources %}
+          {% if s.group != ns.last_group %}
+            {% set ns.last_group = s.group %}
+            <div class="text-uppercase text-muted fw-bold px-2 pt-2 pb-1 log-group-hdr" style="font-size: 0.66rem; letter-spacing: 0.06em;">{{ s.group }}</div>
+          {% endif %}
+          <button type="button"
+                  class="btn btn-sm w-100 text-start mb-1 d-flex justify-content-between align-items-center log-source-btn {% if s.id == selected_source %}btn-primary{% else %}btn-outline-secondary border-0{% endif %}"
+                  data-id="{{ s.id }}"
+                  data-label="{{ s.label }}"
+                  data-target="{{ s.target }}"
+                  onclick="selectLogSource(this)">
+            <span class="text-truncate" style="font-size: 0.78rem;">
+              <i class="fas {% if s.type == 'journal' %}fa-cube{% else %}fa-file-alt{% endif %} me-1 opacity-75"></i>{{ s.label }}
+            </span>
+            {% if not s.exists %}<span class="badge bg-secondary" style="font-size: 0.6rem;">empty</span>{% endif %}
+          </button>
+        {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Log Viewer Console -->
+  <div class="col-lg-9">
+    <div class="card">
+      <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div class="min-w-0">
+          <div class="fw-bold d-flex align-items-center gap-2">
+            <span id="logSourceTitle">Select a log source</span>
+            <span id="logLiveBadge" class="badge bg-secondary" style="font-size: 0.68rem;">Paused</span>
+          </div>
+          <div class="small text-muted font-monospace text-truncate" id="logSourcePath" style="font-size: 0.73rem;"></div>
+        </div>
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+          <button type="button" class="btn btn-sm btn-success" id="btnToggleStream" onclick="toggleLogStream()">
+            <i class="fas fa-play me-1"></i>Start Live Tail
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-primary" onclick="fetchLogSnapshot()" title="Reload Snapshot">
+            <i class="fas fa-sync-alt"></i>
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="copyLogOutput()" title="Copy Visible Lines">
+            <i class="fas fa-copy"></i>
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="clearLogView()" title="Clear Console">
+            <i class="fas fa-eraser"></i>
+          </button>
+          <a href="#" id="btnDownloadLog" class="btn btn-sm btn-outline-secondary" title="Download Log">
+            <i class="fas fa-download"></i>
+          </a>
+        </div>
+      </div>
+      <div class="card-body border-bottom py-2">
+        <div class="row g-2 align-items-center">
+          <div class="col-md-5">
+            <input type="text" id="logSearchInput" class="form-control form-control-sm" placeholder="Search / filter log lines..." onkeydown="if(event.key==='Enter') fetchLogSnapshot()">
+          </div>
+          <div class="col-md-3">
+            <select id="logLevelSelect" class="form-select form-select-sm" onchange="reloadIfStreaming()">
+              <option value="all">All Levels</option>
+              <option value="warn">Warnings &amp; Errors</option>
+              <option value="error">Errors / Fatal Only</option>
+            </select>
+          </div>
+          <div class="col-md-2">
+            <select id="logLinesSelect" class="form-select form-select-sm" onchange="reloadIfStreaming()">
+              <option value="100">Last 100</option>
+              <option value="250" selected>Last 250</option>
+              <option value="500">Last 500</option>
+              <option value="1000">Last 1000</option>
+            </select>
+          </div>
+          <div class="col-md-2 text-md-end">
+            <label class="form-check form-check-inline small mb-0">
+              <input type="checkbox" class="form-check-input" id="logAutoScroll" checked>
+              <span class="form-check-label">Auto-scroll</span>
+            </label>
+          </div>
+        </div>
+      </div>
+      <div class="card-body p-0">
+        <div id="logViewerBox" class="bg-dark text-light p-3 font-monospace small" style="height: 62vh; overflow-y: auto; white-space: pre-wrap; word-break: break-word; font-size: 0.78rem; line-height: 1.48;"></div>
+      </div>
+      <div class="card-footer small text-muted d-flex justify-content-between">
+        <span id="logLineCount">0 line(s)</span>
+        <span id="logStatusMsg">Ready</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const URL_TAIL = {{ url_for('system.live_logs_tail') | tojson }};
+const URL_STREAM = {{ url_for('system.live_logs_stream') | tojson }};
+const URL_DOWNLOAD = {{ url_for('system.live_logs_download') | tojson }};
+
+let currentSourceId = {{ selected_source | tojson }};
+let streamAbort = null;
+let visibleLines = 0;
+
+function escLog(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function formatLogLine(line, query) {
+  const safe = escLog(line);
+  const low = line.toLowerCase();
+  let cls = '';
+  if (low.includes('fatal') || low.includes('crit') || low.includes('emerg') || low.includes('error') || low.includes('traceback')) {
+    cls = 'text-danger';
+  } else if (low.includes('warn') || low.includes('deprecated')) {
+    cls = 'text-warning';
+  }
+  let out = safe;
+  if (query) {
+    const qEsc = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    out = out.replace(new RegExp(`(${qEsc})`, 'gi'), '<mark class="bg-warning text-dark px-1 rounded">$1</mark>');
+  }
+  return `<div class="${cls}">${out}</div>`;
+}
+
+function appendLogLines(lines, replace) {
+  const box = document.getElementById('logViewerBox');
+  const q = (document.getElementById('logSearchInput').value || '').trim();
+  if (replace) {
+    box.innerHTML = '';
+    visibleLines = 0;
+  }
+  if (!lines || !lines.length) {
+    if (replace) box.innerHTML = '<div class="text-secondary fst-italic">No matching log lines found.</div>';
+    document.getElementById('logLineCount').textContent = `${visibleLines} line(s)`;
+    return;
+  }
+  const html = lines.map(ln => formatLogLine(ln, q)).join('');
+  box.insertAdjacentHTML('beforeend', html);
+  visibleLines += lines.length;
+  // Cap DOM nodes for long live sessions
+  while (box.children.length > 2000) {
+    box.removeChild(box.firstChild);
+    visibleLines--;
+  }
+  document.getElementById('logLineCount').textContent = `${visibleLines} line(s)`;
+  if (document.getElementById('logAutoScroll').checked) {
+    box.scrollTop = box.scrollHeight;
+  }
+}
+
+function filterLogSources(val) {
+  const q = String(val || '').trim().toLowerCase();
+  document.querySelectorAll('.log-source-btn').forEach(btn => {
+    const hit = !q || (btn.dataset.label || '').toLowerCase().includes(q) || (btn.dataset.target || '').toLowerCase().includes(q);
+    btn.style.display = hit ? '' : 'none';
+  });
+}
+
+function selectLogSource(btn) {
+  stopLogStream();
+  currentSourceId = btn.dataset.id;
+  document.querySelectorAll('.log-source-btn').forEach(b => {
+    b.classList.remove('btn-primary');
+    b.classList.add('btn-outline-secondary', 'border-0');
+  });
+  btn.classList.remove('btn-outline-secondary', 'border-0');
+  btn.classList.add('btn-primary');
+  document.getElementById('logSourceTitle').textContent = btn.dataset.label;
+  document.getElementById('logSourcePath').textContent = btn.dataset.target;
+  document.getElementById('btnDownloadLog').href = `${URL_DOWNLOAD}?source=${encodeURIComponent(currentSourceId)}`;
+  fetchLogSnapshot();
+}
+
+function buildParams() {
+  return new URLSearchParams({
+    source: currentSourceId,
+    lines: document.getElementById('logLinesSelect').value,
+    q: document.getElementById('logSearchInput').value.trim(),
+    level: document.getElementById('logLevelSelect').value,
+  });
+}
+
+async function fetchLogSnapshot() {
+  if (!currentSourceId) return;
+  document.getElementById('logStatusMsg').textContent = 'Loading...';
+  try {
+    const res = await fetch(`${URL_TAIL}?${buildParams().toString()}`);
+    const data = await res.json();
+    if (!data.success) {
+      document.getElementById('logStatusMsg').textContent = data.message || 'Failed to read log.';
+      appendLogLines([], true);
+      return;
+    }
+    appendLogLines(data.lines || [], true);
+    document.getElementById('logStatusMsg').textContent = data.message || 'Snapshot loaded.';
+  } catch (err) {
+    document.getElementById('logStatusMsg').textContent = 'Error: ' + err.message;
+  }
+}
+
+function reloadIfStreaming() {
+  if (streamAbort) {
+    stopLogStream();
+    startLogStream();
+  } else {
+    fetchLogSnapshot();
+  }
+}
+
+function stopLogStream() {
+  if (streamAbort) {
+    streamAbort.abort();
+    streamAbort = null;
+  }
+  const btn = document.getElementById('btnToggleStream');
+  const badge = document.getElementById('logLiveBadge');
+  btn.className = 'btn btn-sm btn-success';
+  btn.innerHTML = '<i class="fas fa-play me-1"></i>Start Live Tail';
+  badge.className = 'badge bg-secondary';
+  badge.textContent = 'Paused';
+}
+
+async function startLogStream() {
+  if (!currentSourceId) return;
+  stopLogStream();
+  streamAbort = new AbortController();
+  const btn = document.getElementById('btnToggleStream');
+  const badge = document.getElementById('logLiveBadge');
+  btn.className = 'btn btn-sm btn-danger';
+  btn.innerHTML = '<i class="fas fa-stop me-1"></i>Stop Live Tail';
+  badge.className = 'badge bg-success';
+  badge.textContent = 'LIVE';
+  document.getElementById('logStatusMsg').textContent = 'Streaming live...';
+  appendLogLines([], true);
+
+  try {
+    const res = await fetch(`${URL_STREAM}?${buildParams().toString()}`, { signal: streamAbort.signal });
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split('\n');
+      buffer = parts.pop();
+      for (const p of parts) {
+        if (!p.trim()) continue;
+        const ev = JSON.parse(p);
+        if (ev.type === 'line') appendLogLines([ev.text], false);
+        else if (ev.type === 'error') {
+          document.getElementById('logStatusMsg').textContent = ev.message;
+          stopLogStream();
+          return;
+        }
+      }
+    }
+  } catch (err) {
+    if (err.name !== 'AbortError') {
+      document.getElementById('logStatusMsg').textContent = 'Stream disconnected: ' + err.message;
+    }
+  } finally {
+    if (streamAbort) stopLogStream();
+  }
+}
+
+function toggleLogStream() {
+  if (streamAbort) stopLogStream();
+  else startLogStream();
+}
+
+function clearLogView() {
+  document.getElementById('logViewerBox').innerHTML = '';
+  visibleLines = 0;
+  document.getElementById('logLineCount').textContent = '0 line(s)';
+}
+
+function copyLogOutput() {
+  const text = document.getElementById('logViewerBox').innerText || '';
+  if (navigator.clipboard) navigator.clipboard.writeText(text);
+}
+
+(function initLogs() {
+  const initial = Array.from(document.querySelectorAll('.log-source-btn')).find(b => b.dataset.id === currentSourceId)
+    || document.querySelector('.log-source-btn');
+  if (initial) selectLogSource(initial);
+})();
+</script>
+{% endblock %}
+

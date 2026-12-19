@@ -78,9 +78,22 @@ def _init_db(conn):
         "memory_max_mb INTEGER DEFAULT 1024",
         "tasks_max INTEGER DEFAULT 128",
         "io_weight INTEGER DEFAULT 100",
+        "disk_soft_mb INTEGER DEFAULT 0",
+        "disk_hard_mb INTEGER DEFAULT 0",
+        "inode_soft INTEGER DEFAULT 0",
+        "inode_hard INTEGER DEFAULT 0",
     ):
         try:
             cursor.execute(f"ALTER TABLE plans ADD COLUMN {col_def}")
+        except sqlite3.OperationalError:
+            pass
+
+    for ucol_def in (
+        "suspended INTEGER DEFAULT 0",
+        "suspend_reason TEXT DEFAULT ''",
+    ):
+        try:
+            cursor.execute(f"ALTER TABLE users ADD COLUMN {ucol_def}")
         except sqlite3.OperationalError:
             pass
 
@@ -174,6 +187,10 @@ def get_plans():
             "memory_max_mb": row['memory_max_mb'] if 'memory_max_mb' in keys and row['memory_max_mb'] is not None else 1024,
             "tasks_max": row['tasks_max'] if 'tasks_max' in keys and row['tasks_max'] is not None else 128,
             "io_weight": row['io_weight'] if 'io_weight' in keys and row['io_weight'] is not None else 100,
+            "disk_soft_mb": row['disk_soft_mb'] if 'disk_soft_mb' in keys and row['disk_soft_mb'] is not None else 0,
+            "disk_hard_mb": row['disk_hard_mb'] if 'disk_hard_mb' in keys and row['disk_hard_mb'] is not None else 0,
+            "inode_soft": row['inode_soft'] if 'inode_soft' in keys and row['inode_soft'] is not None else 0,
+            "inode_hard": row['inode_hard'] if 'inode_hard' in keys and row['inode_hard'] is not None else 0,
         }
     conn.close()
     return plans
@@ -189,7 +206,23 @@ def add_plan(
     memory_max_mb=1024,
     tasks_max=128,
     io_weight=100,
+    disk_soft_mb=0,
+    disk_hard_mb=0,
+    inode_soft=0,
+    inode_hard=0,
 ):
+    try:
+        ds = max(0, int(disk_soft_mb or 0))
+        dh = max(0, int(disk_hard_mb or 0))
+        ino_s = max(0, int(inode_soft or 0))
+        ino_h = max(0, int(inode_hard or 0))
+    except (TypeError, ValueError):
+        return False, "Quota values must be whole numbers (0 = no limit)."
+    if dh > 0 and ds > dh:
+        return False, "Soft disk quota cannot exceed hard disk quota."
+    if ino_h > 0 and ino_s > ino_h:
+        return False, "Soft inode quota cannot exceed hard inode quota."
+
     conn = _get_conn()
     cursor = conn.cursor()
     cursor.execute("SELECT name FROM plans WHERE name = ?", (name,))
@@ -201,14 +234,16 @@ def add_plan(
         """
         INSERT INTO plans (
             name, max_domains, max_databases, max_nextjs, max_mongodb, max_docker,
-            cpu_quota_percent, memory_max_mb, tasks_max, io_weight
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            cpu_quota_percent, memory_max_mb, tasks_max, io_weight,
+            disk_soft_mb, disk_hard_mb, inode_soft, inode_hard
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             name, int(max_domains), int(max_databases), int(max_nextjs),
             int(max_mongodb), int(max_docker),
             max(10, int(cpu_quota_percent)), max(128, int(memory_max_mb)),
             max(16, int(tasks_max)), max(10, min(10000, int(io_weight))),
+            ds, dh, ino_s, ino_h,
         )
     )
     conn.commit()
@@ -244,7 +279,23 @@ def update_plan(
     memory_max_mb=1024,
     tasks_max=128,
     io_weight=100,
+    disk_soft_mb=0,
+    disk_hard_mb=0,
+    inode_soft=0,
+    inode_hard=0,
 ):
+    try:
+        ds = max(0, int(disk_soft_mb or 0))
+        dh = max(0, int(disk_hard_mb or 0))
+        ino_s = max(0, int(inode_soft or 0))
+        ino_h = max(0, int(inode_hard or 0))
+    except (TypeError, ValueError):
+        return False, "Quota values must be whole numbers (0 = no limit)."
+    if dh > 0 and ds > dh:
+        return False, "Soft disk quota cannot exceed hard disk quota."
+    if ino_h > 0 and ino_s > ino_h:
+        return False, "Soft inode quota cannot exceed hard inode quota."
+
     conn = _get_conn()
     cursor = conn.cursor()
     cursor.execute("SELECT name FROM plans WHERE name = ?", (name,))
@@ -256,7 +307,8 @@ def update_plan(
         """
         UPDATE plans SET
             max_domains = ?, max_databases = ?, max_nextjs = ?, max_mongodb = ?, max_docker = ?,
-            cpu_quota_percent = ?, memory_max_mb = ?, tasks_max = ?, io_weight = ?
+            cpu_quota_percent = ?, memory_max_mb = ?, tasks_max = ?, io_weight = ?,
+            disk_soft_mb = ?, disk_hard_mb = ?, inode_soft = ?, inode_hard = ?
         WHERE name = ?
         """,
         (
@@ -264,6 +316,7 @@ def update_plan(
             int(max_mongodb), int(max_docker),
             max(10, int(cpu_quota_percent)), max(128, int(memory_max_mb)),
             max(16, int(tasks_max)), max(10, min(10000, int(io_weight))),
+            ds, dh, ino_s, ino_h,
             name,
         )
     )
@@ -277,6 +330,12 @@ def update_plan(
         for uname in plan_users:
             if isolation_mgr.is_user_isolated(uname):
                 isolation_mgr.apply_user_cgroups(uname)
+    except Exception:
+        pass
+    try:
+        import quota_mgr
+        for uname in plan_users:
+            quota_mgr.set_user_quota(uname, ds, dh, ino_s, ino_h)
     except Exception:
         pass
     return True, "Plan updated successfully."
@@ -295,6 +354,8 @@ def get_users():
             "plan": row['plan_name'],
             "main_domain": row['main_domain'] if 'main_domain' in keys else '',
             "main_domain_type": mtype,
+            "suspended": bool(row['suspended']) if 'suspended' in keys else False,
+            "suspend_reason": (row['suspend_reason'] or '') if 'suspend_reason' in keys else '',
             "domains": [],
             "databases": [],
             "mongodb": [],
@@ -316,6 +377,61 @@ def get_users():
 def get_user_data(username):
     users = get_users()
     return users.get(username)
+
+
+def is_user_suspended(username):
+    udata = get_user_data(username)
+    if not udata:
+        return False, ""
+    return bool(udata.get("suspended")), str(udata.get("suspend_reason") or "")
+
+
+def set_user_suspended(username, suspended, reason=""):
+    """Suspend or unsuspend a shared hosting account without deleting any data."""
+    uname = str(username or "").strip()
+    if not uname:
+        return False, "Username is required."
+    clean_reason = str(reason or "").strip()[:240]
+    susp_int = 1 if suspended else 0
+
+    conn = _get_conn()
+    cursor = conn.cursor()
+    cursor.execute("SELECT username, main_domain FROM users WHERE username = ?", (uname,))
+    row = cursor.fetchone()
+    if not row:
+        conn.close()
+        return False, f"User '{uname}' not found."
+
+    cursor.execute(
+        "UPDATE users SET suspended = ?, suspend_reason = ? WHERE username = ?",
+        (susp_int, clean_reason if suspended else "", uname),
+    )
+    cursor.execute("SELECT resource_name FROM user_resources WHERE username = ? AND resource_type = 'domains'", (uname,))
+    user_domains = [r['resource_name'] for r in cursor.fetchall()]
+    main_dom = (row['main_domain'] or '').strip()
+    if main_dom and main_dom not in user_domains:
+        user_domains.append(main_dom)
+    conn.commit()
+    conn.close()
+
+    # Toggle Pure-FTPd virtual user status cleanly (never deletes account)
+    try:
+        import ftp_mgr
+        if ftp_mgr.check_pureftpd_installed() and ftp_mgr.pure_ftp_user_exists(uname):
+            ftp_mgr.toggle_ftp_user_status(uname, enable=(not suspended))
+    except Exception:
+        pass
+
+    # Apply / remove 503 Account Suspended page on owned web domains
+    try:
+        import webrules_mgr
+        for dom in user_domains:
+            webrules_mgr.set_account_suspension_page(dom, bool(suspended), reason=clean_reason)
+    except Exception:
+        pass
+
+    state = "suspended" if suspended else "unsuspended"
+    return True, f"Account '{uname}' has been {state} (all data preserved)."
 
 def get_user_plan_limits(username):
     conn = _get_conn()
@@ -339,6 +455,10 @@ def get_user_plan_limits(username):
             "memory_max_mb": row['memory_max_mb'] if 'memory_max_mb' in keys and row['memory_max_mb'] is not None else 1024,
             "tasks_max": row['tasks_max'] if 'tasks_max' in keys and row['tasks_max'] is not None else 128,
             "io_weight": row['io_weight'] if 'io_weight' in keys and row['io_weight'] is not None else 100,
+            "disk_soft_mb": row['disk_soft_mb'] if 'disk_soft_mb' in keys and row['disk_soft_mb'] is not None else 0,
+            "disk_hard_mb": row['disk_hard_mb'] if 'disk_hard_mb' in keys and row['disk_hard_mb'] is not None else 0,
+            "inode_soft": row['inode_soft'] if 'inode_soft' in keys and row['inode_soft'] is not None else 0,
+            "inode_hard": row['inode_hard'] if 'inode_hard' in keys and row['inode_hard'] is not None else 0,
         }
     return None
 

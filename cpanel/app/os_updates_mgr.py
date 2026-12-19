@@ -770,3 +770,200 @@ def trigger_server_reboot(delay_seconds=2):
     except Exception as e:
         return False, f"Failed to schedule reboot: {str(e)}"
 
+
+# ---------------------------------------------------------------------------
+# Scheduled Security / Kernel Auto-Updates & Notifications
+# ---------------------------------------------------------------------------
+
+AUTOUPDATE_CRON_MARKER = "# Lite-cPanel OS Security Auto-Update"
+AUTOUPDATE_SCHEDULE_PRESETS = {
+    "daily_02": ("Daily at 2:00 AM", "0 2 * * *"),
+    "daily_03": ("Daily at 3:00 AM (Recommended)", "0 3 * * *"),
+    "daily_04": ("Daily at 4:00 AM", "0 4 * * *"),
+    "weekly_sun_03": ("Weekly (Sunday at 3:00 AM)", "0 3 * * 0"),
+    "weekly_sat_03": ("Weekly (Saturday at 3:00 AM)", "0 3 * * 6"),
+}
+
+_DEFAULT_AUTOUPDATE = {
+    "enabled": False,
+    "schedule_preset": "daily_03",
+    "include_kernel": False,
+    "auto_reboot": False,
+    "reboot_window_hour": 3,
+    "telegram_bot_token": "",
+    "telegram_chat_id": "",
+    "notify_email": "",
+    "smtp_host": "",
+    "smtp_port": 587,
+    "smtp_user": "",
+    "smtp_pass": "",
+    "smtp_tls": True,
+}
+
+
+def _get_autoupdate_config_path():
+    base = _PROD_DATA_DIR if os.geteuid() == 0 else _FALLBACK_DATA_DIR
+    os.makedirs(base, exist_ok=True)
+    return os.path.join(base, "os_autoupdate.json")
+
+
+def get_autoupdate_settings():
+    cfg = dict(_DEFAULT_AUTOUPDATE)
+    path = _get_autoupdate_config_path()
+    if os.path.isfile(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                for k in cfg:
+                    if k in data:
+                        cfg[k] = data[k]
+        except (OSError, ValueError, TypeError):
+            pass
+    return cfg
+
+
+def _sync_autoupdate_cron(enabled, schedule_preset):
+    try:
+        from cron_mgr import get_raw_crontab, write_raw_crontab
+    except Exception:
+        return False, "Cron manager unavailable."
+
+    lines = get_raw_crontab()
+    filtered = []
+    skip_next = False
+    for line in lines:
+        if line.strip() == AUTOUPDATE_CRON_MARKER:
+            skip_next = True
+            continue
+        if skip_next:
+            skip_next = False
+            continue
+        if "run_os_autoupdate.py" in line:
+            continue
+        filtered.append(line)
+
+    if enabled:
+        _, cron_expr = AUTOUPDATE_SCHEDULE_PRESETS.get(schedule_preset, AUTOUPDATE_SCHEDULE_PRESETS["daily_03"])
+        app_dir = os.path.dirname(os.path.abspath(__file__))
+        venv_py = os.path.join(os.path.dirname(app_dir), "venv", "bin", "python3")
+        py_bin = venv_py if os.path.exists(venv_py) else "python3"
+        runner = os.path.join(app_dir, "run_os_autoupdate.py")
+        filtered.append(AUTOUPDATE_CRON_MARKER)
+        filtered.append(f"{cron_expr} {py_bin} {runner} >> /var/log/lite-cpanel-autoupdate.log 2>&1")
+
+    ok = write_raw_crontab(filtered)
+    return ok, ("Auto-update schedule synced to crontab." if ok else "Failed to update crontab.")
+
+
+def save_autoupdate_settings(submitted):
+    current = get_autoupdate_settings()
+    updated = dict(current)
+
+    for bkey in ("enabled", "include_kernel", "auto_reboot", "smtp_tls"):
+        if bkey in submitted:
+            updated[bkey] = submitted[bkey] in (True, 1, "1", "true", "on", "yes")
+
+    preset = str(submitted.get("schedule_preset", updated["schedule_preset"])).strip()
+    if preset not in AUTOUPDATE_SCHEDULE_PRESETS:
+        return False, "Invalid auto-update schedule preset."
+    updated["schedule_preset"] = preset
+
+    try:
+        win_h = int(submitted.get("reboot_window_hour", updated["reboot_window_hour"]))
+        if not (0 <= win_h <= 23):
+            raise ValueError()
+        updated["reboot_window_hour"] = win_h
+    except (TypeError, ValueError):
+        return False, "Reboot window hour must be between 0 and 23."
+
+    try:
+        smtp_port = int(submitted.get("smtp_port", updated["smtp_port"]) or 587)
+        if not (1 <= smtp_port <= 65535):
+            raise ValueError()
+        updated["smtp_port"] = smtp_port
+    except (TypeError, ValueError):
+        return False, "SMTP port must be between 1 and 65535."
+
+    for text_key in ("telegram_chat_id", "notify_email", "smtp_host", "smtp_user"):
+        if text_key in submitted:
+            updated[text_key] = str(submitted.get(text_key) or "").strip()[:160]
+
+    # Preserve existing secrets if left blank on save
+    for secret_key in ("telegram_bot_token", "smtp_pass"):
+        if secret_key in submitted:
+            val = str(submitted.get(secret_key) or "").strip()
+            if val:
+                updated[secret_key] = val[:256]
+
+    path = _get_autoupdate_config_path()
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(updated, f, indent=2)
+    os.replace(tmp, path)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+    cron_ok, cron_msg = _sync_autoupdate_cron(updated["enabled"], updated["schedule_preset"])
+    if not cron_ok:
+        return True, f"Settings saved, but crontab sync warned: {cron_msg}"
+    return True, "Scheduled OS auto-update settings saved."
+
+
+def send_update_notification(subject, body, settings=None):
+    """Send update/reboot summary via Telegram Bot API and/or SMTP email."""
+    import smtplib
+    import urllib.parse
+    import urllib.request
+    from email.message import EmailMessage
+
+    cfg = settings or get_autoupdate_settings()
+    sent = []
+    errors = []
+
+    token = (cfg.get("telegram_bot_token") or "").strip()
+    chat_id = (cfg.get("telegram_chat_id") or "").strip()
+    if token and chat_id:
+        try:
+            url = f"https://api.telegram.org/bot{token}/sendMessage"
+            data = urllib.parse.urlencode({"chat_id": chat_id, "text": f"{subject}\n\n{body}"}).encode("utf-8")
+            req = urllib.request.Request(url, data=data, method="POST")
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                if resp.status == 200:
+                    sent.append("Telegram")
+                else:
+                    errors.append(f"Telegram HTTP {resp.status}")
+        except Exception as e:
+            errors.append(f"Telegram: {str(e)}")
+
+    email_to = (cfg.get("notify_email") or "").strip()
+    smtp_host = (cfg.get("smtp_host") or "").strip()
+    if email_to and smtp_host:
+        try:
+            msg = EmailMessage()
+            msg["Subject"] = subject
+            msg["From"] = (cfg.get("smtp_user") or f"noreply@{os.uname().nodename}").strip()
+            msg["To"] = email_to
+            msg.set_content(body)
+            port = int(cfg.get("smtp_port") or 587)
+            with smtplib.SMTP(smtp_host, port, timeout=12) as srv:
+                if cfg.get("smtp_tls", True):
+                    srv.starttls()
+                if cfg.get("smtp_user") and cfg.get("smtp_pass"):
+                    srv.login(cfg["smtp_user"], cfg["smtp_pass"])
+                srv.send_message(msg)
+            sent.append("Email")
+        except Exception as e:
+            errors.append(f"Email: {str(e)}")
+
+    if not sent and not errors:
+        return False, "No Telegram or Email notification destination is configured."
+    if errors and not sent:
+        return False, "; ".join(errors)
+    msg = f"Sent via {', '.join(sent)}."
+    if errors:
+        msg += f" Warnings: {'; '.join(errors)}"
+    return True, msg
+

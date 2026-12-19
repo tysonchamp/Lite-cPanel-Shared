@@ -1,5 +1,45 @@
 # Updates:
 
+## 20.12.2026 (Suspend/Maintenance, DB Maintenance & Slow Digest, Web Rules, Uptime/SSL, Quotas & Polish)
+
+- **Account Suspend / Unsuspend & Per-Domain Maintenance Mode (`hosting_mgr.py`, `webrules_mgr.py`, `routes_admin.py`, `routes_auth.py`, `routes_domains.py`, `cpanel.py`, `admin_users.html`, `domains.html`, `domain_rules.html`)**:
+  - Added non-destructive `set_user_suspended()` (`users.suspended` / `suspend_reason`), blocking panel & FTP logins and kicking active sessions while preserving all files/DBs, plus one-click **Suspend / Unsuspend** controls on `/admin/users`.
+  - Added `503` **Account Suspended** & **Per-Domain Maintenance Mode** pages (`tab=maintenance` on `/domains/rules` + shortcut button on `/domains`) that exempt `/.well-known/acme-challenge/` so Let's Encrypt AutoSSL renewals keep working.
+- **Database Auto-Maintenance & Slow Query Digest (`db_maintenance_mgr.py`, `run_db_maintenance.py`, `routes_databases.py`, `databases_maintenance.html`, `base.html`)**:
+  - Added admin-only `/databases/maintenance` with 3 tabs (**Slow Query Digest**, **Optimize & Repair Tables**, **Auto-Maintenance Schedule**), normalizing SQL literals into fingerprints to rank top repeated slow queries and running scheduled/manual `OPTIMIZE`/`ANALYZE`/`REPAIR TABLE` via cron.
+
+- **Redirect Manager, Custom Error Pages, Hotlink Protection & `.htpasswd` (`webrules_mgr.py`, `routes_domains.py`, `domain_rules.html`, `domains.html`, `base.html`)**:
+  - Added RBAC-scoped `/domains/rules` (linked per domain on `/domains` and under **Web & Domains → Redirects & Rules**) managing 301/302 redirects, custom 403/404/500/502/503 error pages, hotlink protection, and hashed `.htpasswd` basic-auth directories.
+  - Emits managed Nginx (`snippets/lite-rules-<domain>.conf`) and Apache (`/etc/apache2/lite-rules/<domain>.conf`) snippets with automatic `nginx -t` / `apache2ctl configtest` validation and rollback on error.
+
+- **Uptime & SSL Expiry Monitor (`monitor_mgr.py`, `routes_admin.py`, `admin_monitors.html`, `base.html`)**:
+  - Added `/admin/monitors` checking hosted domains (vhosts, Next.js, Docker) for HTTP/HTTPS status codes, response latency (ms), live TLS certificate expiry (with local Let's Encrypt PEM fallback), and days remaining until renewal.
+- **Disk Quota Enforcement & Inode Tracking (`quota_mgr.py`, `routes_admin.py`, `routes_dashboard.py`, `admin_quotas.html`, `dashboard.html`, `base.html`)**:
+  - Added `/admin/quotas` detecting `/home` filesystem mount options (`usrquota`/`prjquota` on ext4/XFS), applying kernel limits via `setquota` / `xfs_quota` when active (with advisory tracking + `/etc/fstab` setup guidance otherwise), tracking per-user disk and inode usage, and surfacing **Inodes** and **Quota** directly in the Dashboard **Disk Usage by User** table.
+  - Added safe one-click **Setup Kernel Quotas** on `/admin/quotas` (`enable_kernel_quotas()`, `_update_fstab_quota_options()`, `apply_all_saved_quotas()`) to install `quota`/`xfsprogs`, back up `/etc/fstab` with `findmnt --verify` rollback, remount, run `quotacheck`/`quotaon`, and sync saved user limits.
+  - Added default-unlimited (`0 = No Limit`) **Disk & Inode Quota** fields (`disk_soft_mb`, `disk_hard_mb`, `inode_soft`, `inode_hard`) to **Hosting Plans** (`hosting_mgr.py`, `routes_admin.py`, `admin_plans.html`) that automatically apply when creating/updating users or editing plans.
+
+- **Scheduled Security Auto-Updates & Notifications (`os_updates_mgr.py`, `run_os_autoupdate.py`, `routes_system.py`, `server_updates.html`)**:
+  - Added unattended scheduled security/kernel APT auto-update configuration synced to root crontab (`# Lite-cPanel OS Security Auto-Update`), optional maintenance-window auto-reboot (`reboot_window_hour`), and Telegram Bot API + SMTP email summaries (with **Send Test Notification** button and secret preservation).
+- **Live Log Streaming & Search (`logs_mgr.py`, `routes_system.py`, `live_logs.html`)**:
+  - Added `/admin/logs` with allowlisted log sources (Nginx, Apache, MySQL error/slow, syslog, PHP-FPM, Auth, Auto-Update, Backup, Migration, Let's Encrypt) plus dynamic `journalctl` units for `lite-php-fpm-*.service` and `lite-nextjs-*.service`.
+  - Supports real-time NDJSON tail streaming (`Start/Stop Live Tail`), search highlighting, level filtering (`All`/`Warnings`/`Errors`), line count selector, auto-scroll, copy, and download.
+- **Multi-Server / Cluster Mode (`cluster_mgr.py`, `routes_admin.py`, `admin_cluster.html`)**:
+  - Added `/admin/cluster` fleet dashboard combining local node metrics with remote Lite cPanel nodes over SSH (reusing the Ed25519 migration key, custom key, or encrypted password via `SSH_ASKPASS`).
+  - Supports remote health probes (OS, uptime, load, RAM/disk, users/domains, service states, pending APT updates) and allowlisted remote actions (`restart_cpanel`, `restart_nginx`, `restart_apache2`, `restart_mariadb`, `restart_isolated_php`, `apt_update`).
+- **Dark Mode & White-Label Branding (`branding_mgr.py`, `cpanel.py`, `routes_admin.py`, `admin_branding.html`, `base.html`, `login.html`)**:
+  - Added header **Dark / Light Mode** toggle with zero-flash persistence (`localStorage` + Bootstrap `data-bs-theme`) and `/admin/branding` white-label settings (panel name, custom PNG/JPEG/WEBP logo verified by magic bytes, login title/banner, footer text, default theme, and accent color picker applied across sidebar, login, and preview).
+
+- **Collapsible Searchable Sidebar Navigation (`base.html`)**:
+  - Converted sidebar sections into collapsible accordion groups with animated chevrons, item counts, active-group indicator dots, **Expand All / Collapse All** controls, and `localStorage` persistence (while always keeping the active route's group expanded).
+  - Added a live **Search menu... (`/`)** box that filters items by label, keywords, and section name (auto-expanding matching groups), with `/` focus and `Escape` clear keyboard shortcuts.
+  - Added desktop **collapse/expand rail mode** (`266px` ↔ `74px` icon-only rail with hover tooltips and rail search button), keeping mobile drawer behavior intact.
+
+- **Brute-Force Protection, Login Audit Log & IP Restrictions (`login_security_mgr.py`, `routes_auth.py`, `routes_admin.py`, `cpanel.py`, `admin_security.html`, `base.html`)**:
+  - Added SQLite-backed `login_security_mgr.py` (stored outside Git at `/var/lib/lite-cpanel/login_security.db`) tracking `login_success`, `login_failed`, `login_blocked_ban`, `login_blocked_allowlist`, `auto_ban`, `manual_ban`, `manual_unban`, and `logout` events with retention pruning.
+  - Added automatic brute-force detection and banning (`max_attempts`, `window_minutes`, `ban_duration_minutes`, `0` = permanent), optional CSF firewall sync (`csf -td / -d / -tr / -dr`), and Fail2ban-compatible logging to `/var/log/lite-cpanel-auth.log` with ready-to-copy filter/jail configs.
+  - Added optional IP/CIDR allowlist enforcement (`admin_only` or `all_panel` excluding `/static/` and `/api/webhook/`) with anti-lockout checks blocking edits that would lock out the active admin IP, strict `ipaddress` validation, configurable `trust_proxy_headers` (default `False` to prevent spoofing on direct `:2083` access), and a 4-tab `/admin/security` management page linked under **Server Admin → Login Security**.
+
 ## 19.12.2026 (OS Updates Dashboard Card & Live APT Package Manager)
 
 - **Admin Dashboard Resource Overview Tiles (`routes_dashboard.py`, `dashboard.html`)**:

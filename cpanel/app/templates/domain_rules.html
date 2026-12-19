@@ -1,0 +1,309 @@
+{% extends 'base.html' %}
+{% block title %}Redirects &amp; Rules - {{ selected_domain }}{% endblock %}
+{% block header_title %}Redirects, Error Pages &amp; Directory Protection{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+  <form method="GET" action="{{ url_for('domains.domain_rules') }}" class="d-flex align-items-center gap-2 mb-0">
+    <input type="hidden" name="tab" value="{{ active_tab }}">
+    <label class="small fw-bold text-muted mb-0">Domain:</label>
+    <select name="domain" class="form-select form-select-sm font-monospace" style="min-width: 240px;" onchange="this.form.submit()">
+      {% for dom in owned_domains %}
+      <option value="{{ dom }}" {% if dom == selected_domain %}selected{% endif %}>{{ dom }}</option>
+      {% endfor %}
+    </select>
+  </form>
+  <a href="{{ url_for('domains.domains') }}" class="btn btn-sm btn-outline-secondary">
+    <i class="fas fa-arrow-left me-1"></i> Back to Domains
+  </a>
+</div>
+
+<ul class="nav nav-tabs mb-3" role="tablist">
+  <li class="nav-item">
+    <a class="nav-link {% if active_tab == 'redirects' %}active fw-semibold{% endif %}" href="{{ url_for('domains.domain_rules', domain=selected_domain, tab='redirects') }}">
+      <i class="fas fa-directions me-1 text-primary"></i> 301 / 302 Redirects
+      {% if rules['redirects'] %}<span class="badge bg-primary ms-1">{{ rules['redirects']|length }}</span>{% endif %}
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if active_tab == 'errors' %}active fw-semibold{% endif %}" href="{{ url_for('domains.domain_rules', domain=selected_domain, tab='errors') }}">
+      <i class="fas fa-exclamation-circle me-1 text-warning"></i> Custom Error Pages
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if active_tab == 'hotlink' %}active fw-semibold{% endif %}" href="{{ url_for('domains.domain_rules', domain=selected_domain, tab='hotlink') }}">
+      <i class="fas fa-shield-alt me-1 text-info"></i> Hotlink Protection
+      {% if rules['hotlink']['enabled'] %}<span class="badge bg-success ms-1">ON</span>{% endif %}
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if active_tab == 'auth' %}active fw-semibold{% endif %}" href="{{ url_for('domains.domain_rules', domain=selected_domain, tab='auth') }}">
+      <i class="fas fa-lock me-1 text-danger"></i> Directory Protection (.htpasswd)
+      {% if rules['protected_dirs'] %}<span class="badge bg-danger ms-1">{{ rules['protected_dirs']|length }}</span>{% endif %}
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if active_tab == 'maintenance' %}active fw-semibold{% endif %}" href="{{ url_for('domains.domain_rules', domain=selected_domain, tab='maintenance') }}">
+      <i class="fas fa-tools me-1 text-secondary"></i> Maintenance Mode
+      {% if rules['maintenance']['enabled'] %}<span class="badge bg-warning text-dark ms-1">ON</span>{% endif %}
+    </a>
+  </li>
+</ul>
+
+{% if active_tab == 'redirects' %}
+<div class="card mb-4">
+  <div class="card-header fw-bold"><i class="fas fa-plus-circle text-primary me-2"></i>Add Redirect for <code>{{ selected_domain }}</code></div>
+  <div class="card-body">
+    <form method="POST" action="{{ url_for('domains.domain_rules') }}" class="row g-2 align-items-end">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="domain" value="{{ selected_domain }}">
+      <input type="hidden" name="tab" value="redirects">
+      <input type="hidden" name="action" value="add_redirect">
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold">Source Path</label>
+        <input type="text" name="source_path" class="form-control form-control-sm font-monospace" placeholder="/old-page" required>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label small fw-semibold">Destination URL / Path</label>
+        <input type="text" name="target_url" class="form-control form-control-sm font-monospace" placeholder="https://example.com/new-page" required>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small fw-semibold">Type</label>
+        <select name="status_code" class="form-select form-select-sm">
+          <option value="301">301 Permanent</option>
+          <option value="302">302 Temporary</option>
+        </select>
+      </div>
+      <div class="col-md-1">
+        <div class="form-check mb-1" title="Preserve query string (?a=b)">
+          <input class="form-check-input" type="checkbox" name="preserve_query" value="1" id="pqCheck" checked>
+          <label class="form-check-label small" for="pqCheck">?q</label>
+        </div>
+      </div>
+      <div class="col-md-2">
+        <button type="submit" class="btn btn-sm btn-primary w-100"><i class="fas fa-plus me-1"></i>Add Rule</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header fw-bold">Active Redirects ({{ rules['redirects']|length }})</div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0 small">
+        <thead>
+          <tr>
+            <th class="ps-3">Source Path</th>
+            <th>Destination</th>
+            <th>HTTP Code</th>
+            <th>Query String</th>
+            <th class="text-end pe-3">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in rules['redirects'] %}
+          <tr>
+            <td class="ps-3 font-monospace fw-bold">{{ r['source_path'] }}</td>
+            <td class="font-monospace text-primary">{{ r['target_url'] }}</td>
+            <td><span class="badge {% if r['status_code'] == 301 %}bg-success{% else %}bg-warning text-dark{% endif %}">{{ r['status_code'] }}</span></td>
+            <td>{{ 'Preserved' if r['preserve_query'] else 'Dropped' }}</td>
+            <td class="text-end pe-3">
+              <form method="POST" action="{{ url_for('domains.domain_rules') }}" class="mb-0" onsubmit="return confirm('Delete redirect {{ r['source_path'] }}?');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="domain" value="{{ selected_domain }}">
+                <input type="hidden" name="tab" value="redirects">
+                <input type="hidden" name="action" value="delete_redirect">
+                <input type="hidden" name="source_path" value="{{ r['source_path'] }}">
+                <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2"><i class="fas fa-trash fa-xs"></i></button>
+              </form>
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="5" class="text-center py-4 text-muted">No redirects configured for <code>{{ selected_domain }}</code>.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{% elif active_tab == 'errors' %}
+<div class="card">
+  <div class="card-header fw-bold"><i class="fas fa-exclamation-circle text-warning me-2"></i>Custom Error Pages for <code>{{ selected_domain }}</code></div>
+  <div class="card-body">
+    <p class="small text-muted mb-3">Enter a relative path inside this domain's document root (e.g. <code>/errors/404.html</code>). Leave blank to use the default web server error page.</p>
+    <form method="POST" action="{{ url_for('domains.domain_rules') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="domain" value="{{ selected_domain }}">
+      <input type="hidden" name="tab" value="errors">
+      <input type="hidden" name="action" value="save_errors">
+      <div class="row g-3 mb-3">
+        {% for code in error_codes %}
+        <div class="col-md-6">
+          <label class="form-label small fw-semibold">HTTP {{ code }} Error Page</label>
+          <input type="text" name="error_{{ code }}" class="form-control form-control-sm font-monospace"
+                 value="{{ rules['error_pages'].get(code|string, '') }}" placeholder="/errors/{{ code }}.html">
+        </div>
+        {% endfor %}
+      </div>
+      <button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-save me-1"></i>Save Error Pages</button>
+    </form>
+  </div>
+</div>
+
+{% elif active_tab == 'hotlink' %}
+<div class="card">
+  <div class="card-header fw-bold"><i class="fas fa-shield-alt text-info me-2"></i>Hotlink Protection for <code>{{ selected_domain }}</code></div>
+  <div class="card-body">
+    <form method="POST" action="{{ url_for('domains.domain_rules') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="domain" value="{{ selected_domain }}">
+      <input type="hidden" name="tab" value="hotlink">
+      <input type="hidden" name="action" value="save_hotlink">
+      <div class="form-check form-switch mb-3">
+        <input class="form-check-input" type="checkbox" name="hotlink_enabled" value="1" id="hlEnabled" {% if rules['hotlink']['enabled'] %}checked{% endif %}>
+        <label class="form-check-label fw-semibold" for="hlEnabled">Enable Hotlink Protection (block third-party sites from embedding media)</label>
+      </div>
+      <div class="mb-3">
+        <label class="form-label small fw-semibold">Protected File Extensions (comma-separated)</label>
+        <input type="text" name="extensions" class="form-control form-control-sm font-monospace" value="{{ rules['hotlink']['extensions'] }}" placeholder="jpg,jpeg,png,gif,webp,svg,ico,mp4,pdf">
+      </div>
+      <div class="mb-3">
+        <label class="form-label small fw-semibold">Additional Allowed Referer Domains (comma or newline separated)</label>
+        <textarea name="allowed_domains" class="form-control form-control-sm font-monospace" rows="3" placeholder="cdn.example.com&#10;partner.org">{{ (rules['hotlink']['allowed_domains'] or []) | join('\n') }}</textarea>
+        <div class="form-text"><code>{{ selected_domain }}</code> and <code>www.{{ selected_domain }}</code> are always allowed automatically.</div>
+      </div>
+      <div class="form-check form-switch mb-3">
+        <input class="form-check-input" type="checkbox" name="allow_empty_referer" value="1" id="hlEmpty" {% if rules['hotlink']['allow_empty_referer'] %}checked{% endif %}>
+        <label class="form-check-label small" for="hlEmpty">Allow direct requests with blank Referer (recommended)</label>
+      </div>
+      <button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-save me-1"></i>Save Hotlink Settings</button>
+    </form>
+  </div>
+</div>
+
+{% elif active_tab == 'maintenance' %}
+<div class="card">
+  <div class="card-header fw-bold d-flex justify-content-between align-items-center">
+    <span><i class="fas fa-tools text-warning me-2"></i>Maintenance Mode for <code>{{ selected_domain }}</code></span>
+    <span class="badge {% if rules['maintenance']['enabled'] %}bg-warning text-dark{% else %}bg-success{% endif %}">
+      {{ '503 ACTIVE' if rules['maintenance']['enabled'] else 'SITE LIVE' }}
+    </span>
+  </div>
+  <div class="card-body">
+    {% if rules['account_suspended']['enabled'] %}
+    <div class="alert alert-danger small">
+      <i class="fas fa-ban me-1"></i><strong>Account Suspended:</strong> This domain is currently showing a suspension page because its owner account is suspended. Unsuspend the account from Manage Users to bring it back online.
+    </div>
+    {% endif %}
+    <form method="POST" action="{{ url_for('domains.domain_rules') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="domain" value="{{ selected_domain }}">
+      <input type="hidden" name="tab" value="maintenance">
+      <input type="hidden" name="action" value="save_maintenance">
+      <div class="form-check form-switch mb-3">
+        <input class="form-check-input" type="checkbox" name="maintenance_enabled" value="1" id="maintEn" {% if rules['maintenance']['enabled'] %}checked{% endif %}>
+        <label class="form-check-label fw-semibold" for="maintEn">Enable Maintenance Mode (HTTP 503 — preserves Let's Encrypt AutoSSL renewals)</label>
+      </div>
+      <div class="mb-3">
+        <label class="form-label small fw-semibold">Maintenance Message</label>
+        <textarea name="maintenance_message" class="form-control form-control-sm" rows="3" maxlength="400">{{ rules['maintenance']['message'] }}</textarea>
+      </div>
+      <div class="mb-3" style="max-width: 240px;">
+        <label class="form-label small fw-semibold">Retry-After (seconds)</label>
+        <input type="number" name="retry_after" class="form-control form-control-sm" min="60" max="86400" value="{{ rules['maintenance']['retry_after'] }}">
+      </div>
+      <button type="submit" class="btn btn-warning btn-sm fw-semibold"><i class="fas fa-save me-1"></i>Save Maintenance Settings</button>
+    </form>
+  </div>
+</div>
+
+{% else %}
+<div class="card mb-4">
+  <div class="card-header fw-bold"><i class="fas fa-lock text-danger me-2"></i>Add Basic-Auth User / Protect Directory (<code>.htpasswd</code>)</div>
+  <div class="card-body">
+    <form method="POST" action="{{ url_for('domains.domain_rules') }}" class="row g-2 align-items-end">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="domain" value="{{ selected_domain }}">
+      <input type="hidden" name="tab" value="auth">
+      <input type="hidden" name="action" value="add_auth_user">
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold">Directory Path</label>
+        <input type="text" name="dir_path" class="form-control form-control-sm font-monospace" placeholder="/admin" required>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold">Prompt Label (Realm)</label>
+        <input type="text" name="realm" class="form-control form-control-sm" value="Restricted Area" placeholder="Restricted Area">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small fw-semibold">Username</label>
+        <input type="text" name="auth_user" class="form-control form-control-sm font-monospace" placeholder="admin" required>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small fw-semibold">Password</label>
+        <input type="password" name="auth_password" class="form-control form-control-sm" minlength="4" required>
+      </div>
+      <div class="col-md-2">
+        <button type="submit" class="btn btn-sm btn-danger w-100"><i class="fas fa-lock me-1"></i>Protect</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header fw-bold">Protected Directories ({{ rules['protected_dirs']|length }})</div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0 small">
+        <thead>
+          <tr>
+            <th class="ps-3">Directory Path</th>
+            <th>Realm</th>
+            <th>Authorized Users</th>
+            <th class="text-end pe-3">Remove Protection</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for pd in rules['protected_dirs'] %}
+          <tr>
+            <td class="ps-3 font-monospace fw-bold">{{ pd['path'] }}</td>
+            <td>{{ pd['realm'] }}</td>
+            <td>
+              {% for uname in (pd['users'] or {}).keys() %}
+              <span class="badge bg-light text-dark border me-1 mb-1">
+                <i class="fas fa-user me-1 text-primary"></i>{{ uname }}
+                <form method="POST" action="{{ url_for('domains.domain_rules') }}" class="d-inline ms-1 mb-0">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="domain" value="{{ selected_domain }}">
+                  <input type="hidden" name="tab" value="auth">
+                  <input type="hidden" name="action" value="remove_auth_user">
+                  <input type="hidden" name="dir_path" value="{{ pd['path'] }}">
+                  <input type="hidden" name="auth_user" value="{{ uname }}">
+                  <button type="submit" class="btn btn-link text-danger p-0 border-0 align-baseline" style="font-size: 0.7rem;" title="Remove {{ uname }}">&times;</button>
+                </form>
+              </span>
+              {% endfor %}
+            </td>
+            <td class="text-end pe-3">
+              <form method="POST" action="{{ url_for('domains.domain_rules') }}" class="mb-0" onsubmit="return confirm('Remove password protection from {{ pd['path'] }}?');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="domain" value="{{ selected_domain }}">
+                <input type="hidden" name="tab" value="auth">
+                <input type="hidden" name="action" value="remove_auth_user">
+                <input type="hidden" name="dir_path" value="{{ pd['path'] }}">
+                <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2"><i class="fas fa-unlock me-1"></i>Unprotect</button>
+              </form>
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="4" class="text-center py-4 text-muted">No password-protected directories configured.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+

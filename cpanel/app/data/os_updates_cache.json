@@ -1,0 +1,36 @@
+{
+  "supported": true,
+  "packages": [
+    {
+      "name": "code",
+      "repo": "stable",
+      "current_version": "1.150.0-1796795979",
+      "new_version": "1.151.1-1797643246",
+      "arch": "amd64",
+      "category": "system",
+      "is_security": false
+    },
+    {
+      "name": "google-chrome-stable",
+      "repo": "stable",
+      "current_version": "159.0.8154.58-1",
+      "new_version": "159.0.8154.112-1",
+      "arch": "amd64",
+      "category": "system",
+      "is_security": false
+    }
+  ],
+  "counts": {
+    "total": 2,
+    "security": 0,
+    "kernel": 0,
+    "runtime": 0,
+    "system": 2
+  },
+  "update_available": true,
+  "checked_at": "2026-12-20 00:50:33",
+  "apt_update_ok": true,
+  "apt_update_error": "",
+  "reboot_required": false,
+  "reboot_pkgs": []
+}
