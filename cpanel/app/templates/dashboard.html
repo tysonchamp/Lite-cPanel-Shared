@@ -1019,6 +1019,7 @@
                     <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="refreshDashboardMetric('user_disk', this)" style="font-size: 11px;">
                         <i class="fas fa-sync-alt"></i>
                     </button>
+                    <a href="{{ url_for('admin.admin_quotas') }}" class="btn btn-sm btn-link text-decoration-none p-0 small">Quotas</a>
                     <a href="{{ url_for('admin.admin_users') }}" class="btn btn-sm btn-link text-decoration-none p-0 small">Manage</a>
                 </div>
             </div>
@@ -1029,9 +1030,9 @@
                             <tr>
                                 <th class="ps-3">Account</th>
                                 <th>Plan</th>
-                                <th>Main Domain</th>
+                                <th>Inodes</th>
                                 <th style="min-width: 110px;">Disk Share</th>
-                                <th class="text-end pe-3">Used</th>
+                                <th class="text-end pe-3">Used / Quota</th>
                             </tr>
                         </thead>
                         <tbody id="userDiskTableBody">
@@ -1042,13 +1043,13 @@
                                     {% if u.isolated %}<span class="badge bg-info text-dark ms-1" style="font-size: 9px;">Iso</span>{% endif %}
                                 </td>
                                 <td><span class="badge bg-secondary" style="font-size: 10px;">{{ u.plan }}</span></td>
-                                <td class="text-muted">{{ u.main_domain or '-' }}</td>
+                                <td class="font-monospace text-muted">{{ "{:,}".format(u.inodes_used or 0) }}{% if u.inode_hard %}<span class="opacity-75"> / {{ "{:,}".format(u.inode_hard) }}</span>{% endif %}</td>
                                 <td>
                                     <div class="progress" style="height: 12px; border-radius: 999px; background: #eef2f7;">
                                         <div class="progress-bar bg-primary" style="width: {{ [u.percent_of_disk, 4]|max if u.used_bytes > 0 else 0 }}%; font-size: 9px;"></div>
                                     </div>
                                 </td>
-                                <td class="text-end pe-3 font-monospace fw-semibold">{{ u.used_human }}</td>
+                                <td class="text-end pe-3 font-monospace fw-semibold">{{ u.used_human }}{% if u.disk_hard_mb %}<span class="text-muted fw-normal"> / {{ u.disk_hard_mb }}M</span>{% endif %}</td>
                             </tr>
                             {% else %}
                             <tr><td colspan="5" class="text-center py-4 text-muted">No shared hosting accounts created yet.</td></tr>
@@ -1286,12 +1287,14 @@
                     tbody.innerHTML = rows.length ? rows.map(u => {
                         const pct = u.used_bytes > 0 ? Math.max(u.percent_of_disk, 4) : 0;
                         const iso = u.isolated ? '<span class="badge bg-info text-dark ms-1" style="font-size: 9px;">Iso</span>' : '';
+                        const inoStr = Number(u.inodes_used || 0).toLocaleString() + (u.inode_hard ? ` / ${Number(u.inode_hard).toLocaleString()}` : '');
+                        const usedStr = escDash(u.used_human) + (u.disk_hard_mb ? ` <span class="text-muted fw-normal">/ ${Number(u.disk_hard_mb)}M</span>` : '');
                         return `<tr>
                             <td class="ps-3 fw-bold">${escDash(u.username)}${iso}</td>
                             <td><span class="badge bg-secondary" style="font-size: 10px;">${escDash(u.plan)}</span></td>
-                            <td class="text-muted">${escDash(u.main_domain || '-')}</td>
+                            <td class="font-monospace text-muted">${inoStr}</td>
                             <td><div class="progress" style="height: 12px; border-radius: 999px; background: #eef2f7;"><div class="progress-bar bg-primary" style="width: ${pct}%;"></div></div></td>
-                            <td class="text-end pe-3 font-monospace fw-semibold">${escDash(u.used_human)}</td>
+                            <td class="text-end pe-3 font-monospace fw-semibold">${usedStr}</td>
                         </tr>`;
                     }).join('') : '<tr><td colspan="5" class="text-center py-4 text-muted">No shared hosting accounts created yet.</td></tr>';
                 }

@@ -22,8 +22,8 @@ A roadmap of planned enhancements and feature ideas for **Lite cPanel**.
 ## 3. Monitoring, Alerts & Reliability
 - [ ] **Alert Notifications (Email / Telegram / Slack / Webhook)** — Notifications for high CPU/RAM/disk usage, service crashes (`nginx`, `mariadb`, `lite-php-fpm-*`), expiring SSL certificates, backup status, and pending security OS updates.
 - [ ] **Historical Resource Graphs** — Time-series charts (`1h` / `24h` / `7d` / `30d`) for CPU, RAM, disk, network bandwidth, and MySQL QPS/connections instead of only point-in-time metrics.
-- [ ] **Uptime & SSL Expiry Monitor** — Periodic checks for hosted domains, HTTP status codes, response latency, and days remaining until Let's Encrypt renewal/expiry.
-- [ ] **Disk Quota Enforcement & Inode Tracking** — Hard filesystem quotas (`usrquota` / `prjquota`) and per-user inode usage alongside the existing `/home/<user>` disk usage table.
+- [x] **Uptime & SSL Expiry Monitor** — Implemented at `/admin/monitors` (`monitor_mgr.py`, `admin_monitors.html`): checks hosted domains for HTTP status codes, response latency, and days remaining until TLS/Let's Encrypt expiry.
+- [x] **Disk Quota Enforcement & Inode Tracking** — Implemented at `/admin/quotas` (`quota_mgr.py`, `admin_quotas.html`) and integrated into the Dashboard **Disk Usage by User** table: kernel `setquota`/`xfs_quota` enforcement when mounted (`usrquota`/`prjquota`), advisory tracking fallback, and per-user inode usage.
 
 ## 4. Backups, Billing & Multi-Tenancy
 - [ ] **Per-User Self-Service Backups** — Let shared accounts schedule, trigger, download, and restore backups of only their own files and databases.

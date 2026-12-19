@@ -780,11 +780,11 @@
         </div>
 
         {% if session.get('role') == 'admin' %}
-        {% set grp_admin_active = ep in ('admin.admin_users', 'admin.admin_plans', 'admin.admin_isolation', 'admin.admin_security', 'admin.admin_cluster', 'admin.admin_branding', 'system.backups', 'system.firewall', 'system.modsecurity', 'system.live_logs', 'system.terminal', 'system.settings') or ep.startswith('system.server_updates') or ep.startswith('migration.') or (ep.startswith('dns.') and active_tab_arg == 'nameservers') %}
+        {% set grp_admin_active = ep in ('admin.admin_users', 'admin.admin_plans', 'admin.admin_isolation', 'admin.admin_security', 'admin.admin_cluster', 'admin.admin_branding', 'admin.admin_monitors', 'admin.admin_quotas', 'system.backups', 'system.firewall', 'system.modsecurity', 'system.live_logs', 'system.terminal', 'system.settings') or ep.startswith('system.server_updates') or ep.startswith('migration.') or (ep.startswith('dns.') and active_tab_arg == 'nameservers') %}
         <div class="nav-group {% if grp_admin_active %}open has-active{% endif %}" data-group="admin">
             <button type="button" class="nav-group-toggle" onclick="toggleNavGroup(this)">
                 <span class="nav-group-label"><span class="nav-group-active-dot"></span>Server Admin</span>
-                <span class="nav-group-meta"><span class="nav-group-count">15</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
+                <span class="nav-group-meta"><span class="nav-group-count">17</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
             </button>
             <div class="nav-group-items">
                 <a href="{{ url_for('admin.admin_users') }}" class="nav-link-item {{ 'active' if ep == 'admin.admin_users' else '' }}" title="Manage Users" data-label="manage users accounts">
@@ -792,6 +792,12 @@
                 </a>
                 <a href="{{ url_for('admin.admin_plans') }}" class="nav-link-item {{ 'active' if ep == 'admin.admin_plans' else '' }}" title="Hosting Plans" data-label="hosting plans packages quotas">
                     <i class="fas fa-list-alt text-warning"></i> <span class="nav-text">Hosting Plans</span>
+                </a>
+                <a href="{{ url_for('admin.admin_quotas') }}" class="nav-link-item {{ 'active' if ep == 'admin.admin_quotas' else '' }}" title="Disk Quotas & Inodes" data-label="disk quotas inodes usrquota prjquota storage limits">
+                    <i class="fas fa-hdd text-info"></i> <span class="nav-text">Disk Quotas</span>
+                </a>
+                <a href="{{ url_for('admin.admin_monitors') }}" class="nav-link-item {{ 'active' if ep == 'admin.admin_monitors' else '' }}" title="Uptime & SSL Monitor" data-label="uptime ssl expiry certificate latency monitor">
+                    <i class="fas fa-heartbeat text-danger"></i> <span class="nav-text">Uptime &amp; SSL</span>
                 </a>
                 <a href="{{ url_for('admin.admin_isolation') }}" class="nav-link-item {{ 'active' if ep == 'admin.admin_isolation' else '' }}" title="User Isolation" data-label="user isolation kernel hardening apparmor cgroups php-fpm">
                     <i class="fas fa-user-lock text-success"></i> <span class="nav-text">User Isolation</span>

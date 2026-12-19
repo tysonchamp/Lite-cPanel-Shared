@@ -1,6 +1,11 @@
 # Updates:
 
-## 20.12.2026 (Operational Polish Suite, Collapsible Sidebar & Brute-Force Protection)
+## 20.12.2026 (Uptime/SSL Monitor, Disk Quotas & Inodes, Operational Polish & Brute-Force Protection)
+
+- **Uptime & SSL Expiry Monitor (`monitor_mgr.py`, `routes_admin.py`, `admin_monitors.html`, `base.html`)**:
+  - Added `/admin/monitors` checking hosted domains (vhosts, Next.js, Docker) for HTTP/HTTPS status codes, response latency (ms), live TLS certificate expiry (with local Let's Encrypt PEM fallback), and days remaining until renewal.
+- **Disk Quota Enforcement & Inode Tracking (`quota_mgr.py`, `routes_admin.py`, `routes_dashboard.py`, `admin_quotas.html`, `dashboard.html`, `base.html`)**:
+  - Added `/admin/quotas` detecting `/home` filesystem mount options (`usrquota`/`prjquota` on ext4/XFS), applying kernel limits via `setquota` / `xfs_quota` when active (with advisory tracking + `/etc/fstab` setup guidance otherwise), tracking per-user disk and inode usage, and surfacing **Inodes** and **Quota** directly in the Dashboard **Disk Usage by User** table.
 
 - **Scheduled Security Auto-Updates & Notifications (`os_updates_mgr.py`, `run_os_autoupdate.py`, `routes_system.py`, `server_updates.html`)**:
   - Added unattended scheduled security/kernel APT auto-update configuration synced to root crontab (`# Lite-cPanel OS Security Auto-Update`), optional maintenance-window auto-reboot (`reboot_window_hour`), and Telegram Bot API + SMTP email summaries (with **Send Test Notification** button and secret preservation).

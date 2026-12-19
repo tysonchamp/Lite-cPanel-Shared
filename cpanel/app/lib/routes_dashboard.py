@@ -336,6 +336,10 @@ def get_user_disk_usage():
     try:
         from hosting_mgr import get_users
         import isolation_mgr
+        try:
+            import quota_mgr
+        except Exception:
+            quota_mgr = None
         users = get_users()
         root_total_b = max(psutil.disk_usage('/').total, 1)
         for uname, udata in sorted(users.items()):
@@ -348,6 +352,7 @@ def get_user_disk_usage():
                         used_bytes = int(du.stdout.strip().split()[0])
                 except Exception:
                     pass
+            q_rec = quota_mgr.get_user_quota_record(uname) if quota_mgr else {}
             results.append({
                 'username': uname,
                 'plan': udata.get('plan') or 'Standard',
@@ -356,6 +361,9 @@ def get_user_disk_usage():
                 'used_bytes': used_bytes,
                 'used_human': _format_bytes_human(used_bytes),
                 'percent_of_disk': round((used_bytes / root_total_b) * 100.0, 2),
+                'inodes_used': quota_mgr.get_dir_inode_count(home_dir) if quota_mgr else 0,
+                'disk_hard_mb': q_rec.get('disk_hard_mb', 0),
+                'inode_hard': q_rec.get('inode_hard', 0),
                 'domains_count': len(udata.get('domains') or []) + len(udata.get('nextjs_apps') or []) + len(udata.get('docker_apps') or []),
                 'databases_count': len(udata.get('databases') or []),
                 'isolated': isolation_mgr.is_user_isolated(uname),

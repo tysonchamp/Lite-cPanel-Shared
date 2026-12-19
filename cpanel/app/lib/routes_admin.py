@@ -429,3 +429,86 @@ def admin_branding():
         return redirect(url_for('admin.admin_branding'))
 
     return render_template('admin_branding.html', bcfg=branding_mgr.get_branding())
+
+
+@admin_bp.route('/admin/monitors')
+@login_required
+@admin_required
+def admin_monitors():
+    import monitor_mgr
+
+    data = monitor_mgr.load_monitor_cache()
+    if data is None:
+        # Show discovered domains cleanly without blocking initial page load on slow external probes
+        discovered = monitor_mgr.discover_hosted_domains()
+        items = [
+            {
+                'domain': d['domain'],
+                'type': d['type'],
+                'owner': d['owner'],
+                'uptime_status': 'pending',
+                'http_code': 0,
+                'latency_ms': None,
+                'ssl_status': 'pending',
+                'ssl_days_left': None,
+                'ssl_expires_at': '',
+                'ssl_issuer': '',
+                'checked_at': 'Never',
+                'error': '',
+            }
+            for d in discovered
+        ]
+        data = {
+            'checked_at': 'Never',
+            'summary': {
+                'total': len(items),
+                'up': 0,
+                'warn': 0,
+                'down': 0,
+                'ssl_valid': 0,
+                'ssl_expiring': 0,
+                'ssl_expired': 0,
+                'ssl_missing': 0,
+            },
+            'items': items,
+        }
+    return render_template('admin_monitors.html', monitor_data=data)
+
+
+@admin_bp.route('/api/admin/monitors/check', methods=['POST'])
+@login_required
+@admin_required
+def api_monitors_check():
+    import monitor_mgr
+
+    payload = request.get_json(silent=True) if request.is_json else request.form
+    target = str((payload or {}).get('domain') or '').strip() or None
+    result = monitor_mgr.run_monitor_checks(target_domain=target)
+    return jsonify({'success': True, 'data': result})
+
+
+@admin_bp.route('/admin/quotas', methods=['GET', 'POST'])
+@login_required
+@admin_required
+def admin_quotas():
+    import quota_mgr
+
+    if request.method == 'POST':
+        action = (request.form.get('action') or 'set_quota').strip()
+        username = (request.form.get('username') or '').strip()
+        if action == 'set_quota':
+            ok, msg = quota_mgr.set_user_quota(
+                username,
+                disk_soft_mb=request.form.get('disk_soft_mb', 0),
+                disk_hard_mb=request.form.get('disk_hard_mb', 0),
+                inode_soft=request.form.get('inode_soft', 0),
+                inode_hard=request.form.get('inode_hard', 0),
+            )
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'clear_quota':
+            ok, msg = quota_mgr.set_user_quota(username, 0, 0, 0, 0)
+            flash(msg, 'success' if ok else 'danger')
+        return redirect(url_for('admin.admin_quotas'))
+
+    report = quota_mgr.get_all_users_quota_report()
+    return render_template('admin_quotas.html', report=report)
