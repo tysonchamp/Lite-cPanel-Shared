@@ -273,6 +273,225 @@ def backups_log():
     """Returns the recent tail of /var/log/lite-cpanel-backup.log."""
     return jsonify({'log': get_backup_log()})
 
+
+def _resolve_self_backup_user():
+    """Always bind shared accounts strictly to their own username; allow admins to inspect a chosen user."""
+    if session.get('role') == 'admin':
+        requested = (request.form.get('account_user') or request.args.get('user') or '').strip()
+        if requested:
+            return requested
+        return None
+    return (session.get('username') or '').strip()
+
+
+@system_bp.route('/my-backups', methods=['GET', 'POST'])
+@login_required
+def my_backups():
+    import hosting_mgr
+    import user_backup_mgr
+
+    is_admin = session.get('role') == 'admin'
+    all_users = sorted(hosting_mgr.get_users().keys()) if is_admin else []
+    target_user = _resolve_self_backup_user()
+    if is_admin and not target_user:
+        if all_users:
+            target_user = all_users[0]
+        else:
+            flash("No shared hosting accounts exist yet.", "info")
+            return redirect(url_for('system.backups'))
+
+    if not target_user or (is_admin and target_user not in all_users):
+        flash("Hosting account not found.", "danger")
+        return redirect(url_for('system.backups') if is_admin else url_for('dashboard.dashboard'))
+
+    if request.method == 'POST':
+        wants_json = (
+            request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+            or 'application/json' in (request.headers.get('Accept') or '')
+        )
+        action = request.form.get('action')
+        back_url = url_for('system.my_backups', user=target_user) if is_admin else url_for('system.my_backups')
+
+        if action == 'save_settings':
+            ok, msg = user_backup_mgr.save_user_backup_settings(
+                target_user,
+                backup_files=request.form.get('backup_files') == 'yes',
+                backup_mysql=request.form.get('backup_mysql') == 'yes',
+                schedule=request.form.get('schedule', ''),
+                retention_count=request.form.get('retention_count', 5),
+            )
+            flash(msg, 'success' if ok else 'danger')
+            return redirect(back_url + ('&' if '?' in back_url else '?') + 'tab=schedule')
+
+        elif action == 'trigger_backup':
+            scope_mode = (request.form.get('scope_mode') or 'configured').strip()
+            if scope_mode == 'custom':
+                bf = request.form.get('backup_files') == 'yes'
+                bm = request.form.get('backup_mysql') == 'yes'
+                selected_dbs = request.form.getlist('selected_dbs') if bm else []
+                if bm and not selected_dbs:
+                    bm = False
+            else:
+                cfg = user_backup_mgr.get_user_backup_settings(target_user)
+                bf = cfg.get('backup_files', True)
+                bm = cfg.get('backup_mysql', True)
+                selected_dbs = None
+
+            ok, job_id, msg = user_backup_mgr.start_user_backup_job(
+                target_user,
+                backup_files=bf,
+                backup_mysql=bm,
+                selected_dbs=selected_dbs,
+            )
+            if wants_json:
+                return jsonify({'success': ok, 'job_id': job_id, 'message': msg}), (200 if ok else 400)
+            flash(msg, 'info' if ok else 'danger')
+            return redirect(back_url)
+
+        elif action == 'delete_backup':
+            fname = request.form.get('filename', '')
+            ok, msg = user_backup_mgr.delete_user_backup(target_user, fname)
+            flash(msg, 'success' if ok else 'danger')
+            return redirect(back_url)
+
+        return redirect(back_url)
+
+    settings = user_backup_mgr.get_user_backup_settings(target_user)
+    backups, self_bytes, self_human = user_backup_mgr.list_user_backups(target_user)
+    owned_dbs = user_backup_mgr._get_owned_databases(target_user)
+    has_public_html = os.path.isdir(os.path.join('/home', target_user, 'public_html'))
+    active_tab = (request.args.get('tab') or 'backups').strip()
+    if active_tab not in ('backups', 'create', 'schedule'):
+        active_tab = 'backups'
+
+    return render_template(
+        'user_backups.html',
+        target_user=target_user,
+        is_admin=is_admin,
+        all_users=all_users,
+        settings=settings,
+        backups=backups,
+        storage_bytes=self_bytes,
+        storage_human=self_human,
+        owned_dbs=owned_dbs,
+        has_public_html=has_public_html,
+        schedule_presets=user_backup_mgr.get_schedule_presets(),
+        active_tab=active_tab,
+    )
+
+
+@system_bp.route('/my-backups/download')
+@login_required
+def my_backups_download():
+    import user_backup_mgr
+
+    target_user = _resolve_self_backup_user()
+    if not target_user:
+        flash("Account not specified.", "danger")
+        return redirect(url_for('system.backups'))
+    source_type = (request.args.get('source_type') or 'self').strip()
+    filename = request.args.get('filename', '')
+    fpath = user_backup_mgr.get_downloadable_backup_path(target_user, source_type, filename)
+    if not fpath:
+        flash("Backup file not found or access denied.", "danger")
+        return redirect(url_for('system.my_backups', user=target_user) if session.get('role') == 'admin' else url_for('system.my_backups'))
+    return send_file(fpath, as_attachment=True, download_name=os.path.basename(fpath))
+
+
+@system_bp.route('/my-backups/restore', methods=['POST'])
+@login_required
+def my_backups_restore():
+    import user_backup_mgr
+
+    wants_json = (
+        request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+        or 'application/json' in (request.headers.get('Accept') or '')
+    )
+    target_user = _resolve_self_backup_user()
+    if not target_user:
+        msg = "Hosting account not specified."
+        if wants_json:
+            return jsonify({'success': False, 'message': msg}), 400
+        flash(msg, 'danger')
+        return redirect(url_for('system.backups'))
+
+    source_type = (request.form.get('source_type') or 'self').strip()
+    backup_type = (request.form.get('backup_type') or 'files').strip()
+    target_db = (request.form.get('target_db') or '').strip()
+    clean_replace = request.form.get('clean_replace') in ('yes', '1', 'true', 'on')
+    create_safety_backup = request.form.get('create_safety_backup', 'yes') in ('yes', '1', 'true', 'on')
+
+    staged_upload = None
+    cleanup_source = False
+    if source_type == 'upload':
+        upload_file = request.files.get('backup_file')
+        if not upload_file or not upload_file.filename:
+            msg = "Please select a backup file (.tar.gz, .sql, or .sql.gz) to upload."
+            if wants_json:
+                return jsonify({'success': False, 'message': msg}), 400
+            flash(msg, 'danger')
+            return redirect(url_for('system.my_backups'))
+
+        low = upload_file.filename.lower()
+        if low.endswith('.tar.gz'):
+            ext = '.tar.gz'
+            backup_type = 'files'
+        elif low.endswith('.sql.gz'):
+            ext = '.sql.gz'
+            backup_type = 'mysql'
+        elif low.endswith('.sql'):
+            ext = '.sql'
+            backup_type = 'mysql'
+        else:
+            msg = "Unsupported file format. Allowed: .tar.gz, .sql, .sql.gz"
+            if wants_json:
+                return jsonify({'success': False, 'message': msg}), 400
+            flash(msg, 'danger')
+            return redirect(url_for('system.my_backups'))
+
+        os.makedirs('/tmp/lite_cpanel_user_restore', mode=0o700, exist_ok=True)
+        staged_upload = os.path.join('/tmp/lite_cpanel_user_restore', f"u_{uuid.uuid4().hex}{ext}")
+        upload_file.save(staged_upload)
+        source_identifier = staged_upload
+        cleanup_source = True
+    else:
+        source_identifier = (request.form.get('source_identifier') or '').strip()
+
+    ok, job_id, msg = user_backup_mgr.start_user_restore_job(
+        username=target_user,
+        source_type=source_type,
+        backup_type=backup_type,
+        source_identifier=source_identifier,
+        target_db=target_db,
+        clean_replace=clean_replace,
+        create_safety_backup=create_safety_backup,
+        cleanup_source=cleanup_source,
+    )
+    if not ok and staged_upload and os.path.exists(staged_upload):
+        try:
+            os.remove(staged_upload)
+        except OSError:
+            pass
+
+    if wants_json:
+        return jsonify({'success': ok, 'job_id': job_id, 'message': msg}), (200 if ok else 400)
+    flash(msg, 'info' if ok else 'danger')
+    return redirect(url_for('system.my_backups', user=target_user) if session.get('role') == 'admin' else url_for('system.my_backups'))
+
+
+@system_bp.route('/my-backups/job-status/<job_id>')
+@login_required
+def my_backups_job_status(job_id):
+    import user_backup_mgr
+
+    target_user = _resolve_self_backup_user()
+    if not target_user:
+        return jsonify({'status': 'not_found', 'message': 'Account not found.'}), 404
+    job = user_backup_mgr.get_job_status(job_id, target_user)
+    if not job:
+        return jsonify({'status': 'not_found', 'message': 'Job not found.'}), 404
+    return jsonify(job)
+
 @system_bp.route('/firewall', methods=['GET', 'POST'])
 @login_required
 def firewall():

@@ -2,6 +2,10 @@
 
 ## 20.12.2026 (Suspend/Maintenance, DB Maintenance & Slow Digest, Web Rules, Uptime/SSL, Quotas & Polish)
 
+- **Per-User Self-Service Backups (`user_backup_mgr.py`, `run_user_backups.py`, `routes_system.py`, `user_backups.html`, `base.html`)**:
+  - Added `/my-backups` (sidebar: **Files & Automation → My Backups** for shared accounts; admins can inspect/manage any account via `?user=<username>`).
+  - Lets shared users schedule automated backups (12h, Daily, Weekly, Monthly via isolated root crontab markers), trigger on-demand backups of `/home/<user>/public_html` and/or selected owned MySQL databases (gzipped `.sql.gz`), download/delete their own snapshots (plus read-only download/restore of matching system backups), and restore from self-service, owned system, or uploaded archives with optional pre-restore safety snapshots and strict RBAC/path-traversal protection.
+
 - **Account Suspend / Unsuspend & Per-Domain Maintenance Mode (`hosting_mgr.py`, `webrules_mgr.py`, `routes_admin.py`, `routes_auth.py`, `routes_domains.py`, `cpanel.py`, `admin_users.html`, `domains.html`, `domain_rules.html`)**:
   - Added non-destructive `set_user_suspended()` (`users.suspended` / `suspend_reason`), blocking panel & FTP logins and kicking active sessions while preserving all files/DBs, plus one-click **Suspend / Unsuspend** controls on `/admin/users`.
   - Added `503` **Account Suspended** & **Per-Domain Maintenance Mode** pages (`tab=maintenance` on `/domains/rules` + shortcut button on `/domains`) that exempt `/.well-known/acme-challenge/` so Let's Encrypt AutoSSL renewals keep working.

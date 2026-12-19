@@ -768,11 +768,11 @@
             </div>
         </div>
 
-        {% set grp_files_active = ep in ('filemanager.filemanager_route', 'filemanager.ftp', 'system.cron') %}
+        {% set grp_files_active = ep in ('filemanager.filemanager_route', 'filemanager.ftp', 'system.cron', 'system.my_backups') %}
         <div class="nav-group {% if grp_files_active %}open has-active{% endif %}" data-group="files">
             <button type="button" class="nav-group-toggle" onclick="toggleNavGroup(this)">
                 <span class="nav-group-label"><span class="nav-group-active-dot"></span>Files &amp; Automation</span>
-                <span class="nav-group-meta"><span class="nav-group-count">3</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
+                <span class="nav-group-meta"><span class="nav-group-count">{{ '4' if session.get('role') != 'admin' else '3' }}</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
             </button>
             <div class="nav-group-items">
                 <a href="{{ url_for('filemanager.filemanager_route') }}" class="nav-link-item {{ 'active' if ep == 'filemanager.filemanager_route' else '' }}" title="File Manager" data-label="file manager upload edit files">
@@ -784,6 +784,11 @@
                 <a href="{{ url_for('system.cron') }}" class="nav-link-item {{ 'active' if ep == 'system.cron' else '' }}" title="Cron Jobs" data-label="cron jobs schedule autossl">
                     <i class="fas fa-clock text-secondary"></i> <span class="nav-text">Cron Jobs</span>
                 </a>
+                {% if session.get('role') != 'admin' %}
+                <a href="{{ url_for('system.my_backups') }}" class="nav-link-item {{ 'active' if ep == 'system.my_backups' else '' }}" title="My Backups" data-label="my backups restore schedule download self service">
+                    <i class="fas fa-archive text-primary"></i> <span class="nav-text">My Backups</span>
+                </a>
+                {% endif %}
             </div>
         </div>
 
