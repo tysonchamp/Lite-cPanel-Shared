@@ -423,6 +423,50 @@ def get_user_php_service_name(username, version):
     return f"lite-php-fpm-{version}-{_safe_service_token(username)}.service"
 
 
+def reload_all_user_php_fpm(version=None, restart=False):
+    """Reload or restart all active isolated user PHP-FPM services (optionally for one PHP version)."""
+    if not shutil.which("systemctl"):
+        return 0
+    if version is not None and not re.fullmatch(r"\d+\.\d+", str(version)):
+        return 0
+
+    pattern = f"lite-php-fpm-{version}-*.service" if version else "lite-php-fpm-*-*.service"
+    unit_paths = sorted(glob.glob(os.path.join(SYSTEMD_UNIT_DIR, pattern)))
+    action = "restart" if restart else "reload-or-restart"
+    refreshed = 0
+    for unit_path in unit_paths:
+        svc = os.path.basename(unit_path)
+        st = subprocess.run(
+            ["systemctl", "is-active", svc],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+        if st.stdout.strip() != "active":
+            continue
+        res = subprocess.run(
+            ["systemctl", action, svc],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+        if res.returncode == 0:
+            refreshed += 1
+        elif not restart:
+            res2 = subprocess.run(
+                ["systemctl", "restart", svc],
+                capture_output=True,
+                text=True,
+                stdin=subprocess.DEVNULL,
+                check=False,
+            )
+            if res2.returncode == 0:
+                refreshed += 1
+    return refreshed
+
+
 def get_user_nextjs_service_name(domain):
     """Return the systemd unit name for a sandboxed Next.js domain."""
     return f"lite-nextjs-{_safe_service_token(domain)}.service"

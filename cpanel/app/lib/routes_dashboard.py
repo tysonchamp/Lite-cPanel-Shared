@@ -905,5 +905,17 @@ def api_service_restart():
         return jsonify({'success': False, 'message': 'Forbidden infrastructure target.'})
 
     res = subprocess.run(['systemctl', 'restart', service_id], capture_output=True, text=True)
-    if res.returncode == 0: return jsonify({'success': True, 'message': f'{service_id.title()} has been restarted successfully.'})
+    if res.returncode == 0:
+        extra = ""
+        m_php = re.fullmatch(r'php(\d+\.\d+)-fpm', service_id)
+        if is_php_fpm:
+            try:
+                import isolation_mgr
+                ver_arg = m_php.group(1) if m_php else None
+                cnt = isolation_mgr.reload_all_user_php_fpm(version=ver_arg, restart=True)
+                if cnt:
+                    extra = f" (plus {cnt} isolated user pool(s))"
+            except Exception:
+                pass
+        return jsonify({'success': True, 'message': f'{service_id.title()} has been restarted successfully{extra}.'})
     else: return jsonify({'success': False, 'message': f'Crash/Timeout: {res.stderr}'})

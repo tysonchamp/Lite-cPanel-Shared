@@ -7,6 +7,10 @@
   - Updated `_safe_extract_tar()` in `migration_mgr.py` to pass `filter="fully_trusted"` when supported (Python 3.12+/3.14 PEP 706) after explicit member & link validation so migration symlinks and permissions behave identically across Ubuntu 24 and 26.
   - Relaxed strict equality pins on `gunicorn>=21.2.0` and `psutil>=5.9.6` in `cpanel/requirements.txt` for Python 3.14 binary wheel compatibility, added `python3-dev gcc` to `scripts/install_cpanel.sh`, and replaced the hardcoded `/usr/bin/python3.12` CSF `csf.pignore` entry with dynamic `python3` binary resolution.
 
+- **Isolated PHP-FPM Pool Reloads on PHP INI & Service Restarts (`isolation_mgr.py`, `php_mgr.py`, `settings_mgr.py`, `routes_dashboard.py`)**:
+  - Added `reload_all_user_php_fpm()` in `isolation_mgr.py` and wired it into `save_php_ini_settings()`, PHP extension installs, PHP package updates, raw `php.ini` saves in `settings_mgr.py`, and Dashboard `PHP X.X FPM` restarts (`routes_dashboard.py`) so `lite-php-fpm-<ver>-<user>.service` pools immediately reload updated `php.ini` directives and extensions.
+  - Updated `save_php_ini_settings()` to update all active matching directive occurrences in `php.ini` so trailing duplicates cannot mask saved values.
+
 - **Reworked 4-Tab Backup Management & Scope Controls (`backup_mgr.py`, `run_backup.py`, `routes_system.py`, `backups.html`)**:
   - Reorganized `/backups` into four dedicated top-level tabs: **Backup Settings** (general scope, schedule, local, FTP/FTPS/SFTP, and S3 configuration), **Local Backups**, **Remote FTP / SFTP**, and **S3 / Spaces**.
   - Added **Backup Scope** toggles (`backup_mysql` and `backup_files`) so admins can back up **MySQL Databases only**, **Website & Account Files only**, or **both**, with validation ensuring at least one scope remains enabled.

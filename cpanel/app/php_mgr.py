@@ -1836,8 +1836,7 @@ def install_php_extension(version, ext):
                         timeout=90 if not force_v4 else 180
                     )
                     if res.returncode == 0:
-                        if _get_service_status(f'php{version}-fpm') == 'active':
-                            subprocess.run(['systemctl', 'reload', f'php{version}-fpm'], capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+                        _reload_php_fpm_and_isolated_pools(version, restart=True)
                         return True, f"Extension {pkg} installed successfully."
                     last_err = res.stderr.strip() or res.stdout.strip() or f"apt-get exited with {res.returncode}"
                 except subprocess.TimeoutExpired:
@@ -2113,6 +2112,7 @@ def update_php_generator(version='all'):
                 if res.returncode != 0:
                     yield emit(90, f"Packages updated, but failed to restart php{ver}-fpm: {res.stderr.strip()}", error=True)
                     return
+            _reload_isolated_pools_only(ver, restart=True)
 
         if _get_service_status('apache2') == 'active':
             subprocess.run(['systemctl', 'reload', 'apache2'], capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
@@ -2166,8 +2166,25 @@ def get_php_ini_settings(version, sapi='fpm'):
         return ini_path, values
 
 
+def _reload_isolated_pools_only(version, restart=True):
+    """Restart or reload all active per-user isolated PHP-FPM systemd pools for `version`."""
+    try:
+        import isolation_mgr
+        return isolation_mgr.reload_all_user_php_fpm(version=version, restart=restart)
+    except Exception:
+        return 0
+
+
+def _reload_php_fpm_and_isolated_pools(version, restart=True):
+    """Reload/restart global php{version}-fpm (if active) and all active isolated user FPM pools."""
+    action = 'restart' if restart else 'reload'
+    if _get_service_status(f'php{version}-fpm') == 'active':
+        subprocess.run(['systemctl', action, f'php{version}-fpm'], capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+    return _reload_isolated_pools_only(version, restart=restart)
+
+
 def save_php_ini_settings(version, sapi, submitted):
-    """Validate and save common PHP INI directives and reload the matching PHP service."""
+    """Validate and save common PHP INI directives and reload matching global & isolated PHP services."""
     if not is_valid_php_version(version) or sapi not in ('fpm', 'apache2', 'cli'):
         return False, "Invalid PHP version or SAPI."
 
@@ -2200,19 +2217,22 @@ def save_php_ini_settings(version, sapi, submitted):
         with open(ini_path, 'r') as f:
             lines = f.readlines()
 
-        remaining = dict(updates)
+        # Update every uncommented match so a later duplicate cannot override an earlier edit
+        applied = set()
         new_lines = []
         for line in lines:
             stripped = line.strip()
             replaced = False
             if stripped and not stripped.startswith(';') and not stripped.startswith('[') and '=' in stripped:
                 k = stripped.split('=', 1)[0].strip()
-                if k in remaining:
-                    new_lines.append(f"{k} = {remaining.pop(k)}\n")
+                if k in updates:
+                    new_lines.append(f"{k} = {updates[k]}\n")
+                    applied.add(k)
                     replaced = True
             if not replaced:
                 new_lines.append(line)
 
+        remaining = {k: v for k, v in updates.items() if k not in applied}
         if remaining:
             if new_lines and not new_lines[-1].endswith('\n'):
                 new_lines[-1] += '\n'
@@ -2223,12 +2243,14 @@ def save_php_ini_settings(version, sapi, submitted):
         with open(ini_path, 'w') as f:
             f.writelines(new_lines)
 
-        if sapi == 'fpm' and _get_service_status(f'php{version}-fpm') == 'active':
-            subprocess.run(['systemctl', 'reload', f'php{version}-fpm'], capture_output=True)
+        isolated_restarted = 0
+        if sapi == 'fpm':
+            isolated_restarted = _reload_php_fpm_and_isolated_pools(version, restart=True)
         elif sapi == 'apache2' and _get_service_status('apache2') == 'active':
-            subprocess.run(['systemctl', 'reload', 'apache2'], capture_output=True)
+            subprocess.run(['systemctl', 'reload', 'apache2'], capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
 
-        return True, f"PHP {version} ({sapi.upper()}) configuration saved and service reloaded."
+        extra = f" (restarted {isolated_restarted} isolated user pool(s))" if isolated_restarted else ""
+        return True, f"PHP {version} ({sapi.upper()}) configuration saved and service reloaded{extra}."
     except Exception as e:
         return False, f"Failed to save php.ini: {str(e)}"
 
