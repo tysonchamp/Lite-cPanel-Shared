@@ -83,7 +83,7 @@
 <script>
 const CSRF_TOKEN = {{ csrf_token() | tojson }};
 const URL_MON_CHECK = {{ url_for('admin.api_monitors_check') | tojson }};
-let monItems = {{ monitor_data.items | tojson }};
+let monItems = {{ monitor_data['items'] | tojson }};
 let monFilter = 'all';
 
 function escMon(s) {

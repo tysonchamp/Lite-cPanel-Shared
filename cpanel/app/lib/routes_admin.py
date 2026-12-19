@@ -1,4 +1,5 @@
-from flask import Blueprint, render_template, request, redirect, url_for, session, flash
+import os
+from flask import Blueprint, render_template, request, redirect, url_for, session, flash, jsonify
 from auth import login_required, admin_required
 
 from hosting_mgr import (
@@ -35,6 +36,10 @@ def admin_plans():
             memory_mb = request.form.get('memory_max_mb', 1024)
             tasks_max = request.form.get('tasks_max', 128)
             io_weight = request.form.get('io_weight', 100)
+            disk_soft_mb = request.form.get('disk_soft_mb', 0) or 0
+            disk_hard_mb = request.form.get('disk_hard_mb', 0) or 0
+            inode_soft = request.form.get('inode_soft', 0) or 0
+            inode_hard = request.form.get('inode_hard', 0) or 0
             if not name:
                 flash('Plan name is required.', 'danger')
             else:
@@ -42,6 +47,8 @@ def admin_plans():
                     name, max_domains, max_databases, max_nextjs, max_mongodb, max_docker,
                     cpu_quota_percent=cpu_quota, memory_max_mb=memory_mb,
                     tasks_max=tasks_max, io_weight=io_weight,
+                    disk_soft_mb=disk_soft_mb, disk_hard_mb=disk_hard_mb,
+                    inode_soft=inode_soft, inode_hard=inode_hard,
                 )
                 flash(msg, 'success' if ok else 'danger')
         elif action == 'edit':
@@ -55,6 +62,10 @@ def admin_plans():
             memory_mb = request.form.get('memory_max_mb', 1024)
             tasks_max = request.form.get('tasks_max', 128)
             io_weight = request.form.get('io_weight', 100)
+            disk_soft_mb = request.form.get('disk_soft_mb', 0) or 0
+            disk_hard_mb = request.form.get('disk_hard_mb', 0) or 0
+            inode_soft = request.form.get('inode_soft', 0) or 0
+            inode_hard = request.form.get('inode_hard', 0) or 0
             if not name:
                 flash('Plan name is required.', 'danger')
             else:
@@ -62,6 +73,8 @@ def admin_plans():
                     name, max_domains, max_databases, max_nextjs, max_mongodb, max_docker,
                     cpu_quota_percent=cpu_quota, memory_max_mb=memory_mb,
                     tasks_max=tasks_max, io_weight=io_weight,
+                    disk_soft_mb=disk_soft_mb, disk_hard_mb=disk_hard_mb,
+                    inode_soft=inode_soft, inode_hard=inode_hard,
                 )
                 flash(msg, 'success' if ok else 'danger')
         elif action == 'delete':
@@ -127,6 +140,19 @@ def admin_users():
                             else:
                                 flash(f"Failed to auto-create FTP account: {ftp_msg}", 'warning')
 
+                        # Apply plan disk & inode quota defaults if configured
+                        try:
+                            import quota_mgr
+                            pinfo = (get_plans() or {}).get(plan) or {}
+                            ds = int(pinfo.get('disk_soft_mb') or 0)
+                            dh = int(pinfo.get('disk_hard_mb') or 0)
+                            ino_s = int(pinfo.get('inode_soft') or 0)
+                            ino_h = int(pinfo.get('inode_hard') or 0)
+                            if ds or dh or ino_s or ino_h:
+                                quota_mgr.set_user_quota(username, ds, dh, ino_s, ino_h)
+                        except Exception:
+                            pass
+
                         # Auto-isolate new user when global setting is enabled
                         iso_settings = isolation_mgr.get_isolation_settings()
                         if iso_settings.get('auto_isolate_new_users'):
@@ -146,6 +172,19 @@ def admin_users():
             else:
                 ok, msg = update_user_plan(username, plan)
                 flash(msg, 'success' if ok else 'danger')
+                if ok:
+                    try:
+                        import quota_mgr
+                        pinfo = (get_plans() or {}).get(plan) or {}
+                        quota_mgr.set_user_quota(
+                            username,
+                            int(pinfo.get('disk_soft_mb') or 0),
+                            int(pinfo.get('disk_hard_mb') or 0),
+                            int(pinfo.get('inode_soft') or 0),
+                            int(pinfo.get('inode_hard') or 0),
+                        )
+                    except Exception:
+                        pass
                 if ok and main_domain_type:
                     mt_ok, mt_msg = update_user_main_domain_type(username, main_domain_type)
                     flash(mt_msg, 'success' if mt_ok else 'danger')
@@ -508,6 +547,15 @@ def admin_quotas():
         elif action == 'clear_quota':
             ok, msg = quota_mgr.set_user_quota(username, 0, 0, 0, 0)
             flash(msg, 'success' if ok else 'danger')
+        elif action == 'setup_kernel_quotas':
+            ok, msg, needs_reboot = quota_mgr.enable_kernel_quotas()
+            if ok and needs_reboot:
+                flash(msg, 'warning')
+            else:
+                flash(msg, 'success' if ok else 'danger')
+        elif action == 'sync_all_quotas':
+            ok, msg = quota_mgr.apply_all_saved_quotas()
+            flash(msg, 'success' if ok else 'warning')
         return redirect(url_for('admin.admin_quotas'))
 
     report = quota_mgr.get_all_users_quota_report()

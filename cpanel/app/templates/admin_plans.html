@@ -53,6 +53,26 @@
                             <input type="number" name="io_weight" class="form-control" required value="100" min="10" max="10000">
                         </div>
                     </div>
+                    <hr class="my-3">
+                    <div class="small fw-bold text-muted mb-2"><i class="fas fa-hdd me-1 text-info"></i>Disk &amp; Inode Quotas <span class="fw-normal">(0 = No Limit)</span></div>
+                    <div class="row g-2 mb-3">
+                        <div class="col-6">
+                            <label class="form-label text-muted small fw-bold">Disk Soft (MB)</label>
+                            <input type="number" name="disk_soft_mb" class="form-control" value="0" min="0" placeholder="0 = Unlimited">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label text-muted small fw-bold">Disk Hard (MB)</label>
+                            <input type="number" name="disk_hard_mb" class="form-control" value="0" min="0" placeholder="0 = Unlimited">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label text-muted small fw-bold">Inode Soft</label>
+                            <input type="number" name="inode_soft" class="form-control" value="0" min="0" placeholder="0 = Unlimited">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label text-muted small fw-bold">Inode Hard</label>
+                            <input type="number" name="inode_hard" class="form-control" value="0" min="0" placeholder="0 = Unlimited">
+                        </div>
+                    </div>
                     <button type="submit" class="btn btn-primary w-100">Create Plan</button>
                 </form>
             </div>
@@ -73,6 +93,7 @@
                                 <th class="border-0 text-muted small text-center">Next.js</th>
                                 <th class="border-0 text-muted small text-center">Docker</th>
                                 <th class="border-0 text-muted small text-center">CPU / RAM / PIDs</th>
+                                <th class="border-0 text-muted small text-center">Disk / Inode Quota</th>
                                 <th class="border-0 text-muted small text-end pe-4">Actions</th>
                             </tr>
                         </thead>
@@ -86,6 +107,14 @@
                                 <td class="text-center">{{ details.max_nextjs }}</td>
                                 <td class="text-center">{{ details.max_docker }}</td>
                                 <td class="text-center small font-monospace">{{ details.cpu_quota_percent }}% / {{ details.memory_max_mb }}MB / {{ details.tasks_max }}</td>
+                                <td class="text-center small font-monospace">
+                                    {% if details.disk_hard_mb or details.inode_hard %}
+                                        {% if details.disk_hard_mb %}{{ details.disk_hard_mb }}MB{% else %}&infin;{% endif %} /
+                                        {% if details.inode_hard %}{{ "{:,}".format(details.inode_hard) }}{% else %}&infin;{% endif %}
+                                    {% else %}
+                                        <span class="badge bg-light text-muted border">No Limit</span>
+                                    {% endif %}
+                                </td>
                                 <td class="text-end pe-4">
                                     <button class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#editPlanModal-{{ loop.index }}"><i class="fas fa-edit"></i></button>
                                     <form action="{{ url_for('admin.admin_plans') }}" method="POST" class="d-inline">
@@ -146,6 +175,26 @@
                                                                 <input type="number" name="io_weight" class="form-control" required value="{{ details.io_weight }}" min="10" max="10000">
                                                             </div>
                                                         </div>
+                                                        <hr class="my-3">
+                                                        <div class="small fw-bold text-muted mb-2"><i class="fas fa-hdd me-1 text-info"></i>Disk &amp; Inode Quotas <span class="fw-normal">(0 = No Limit)</span></div>
+                                                        <div class="row g-2 mb-3">
+                                                            <div class="col-6">
+                                                                <label class="form-label text-muted small fw-bold">Disk Soft (MB)</label>
+                                                                <input type="number" name="disk_soft_mb" class="form-control" value="{{ details.disk_soft_mb or 0 }}" min="0">
+                                                            </div>
+                                                            <div class="col-6">
+                                                                <label class="form-label text-muted small fw-bold">Disk Hard (MB)</label>
+                                                                <input type="number" name="disk_hard_mb" class="form-control" value="{{ details.disk_hard_mb or 0 }}" min="0">
+                                                            </div>
+                                                            <div class="col-6">
+                                                                <label class="form-label text-muted small fw-bold">Inode Soft</label>
+                                                                <input type="number" name="inode_soft" class="form-control" value="{{ details.inode_soft or 0 }}" min="0">
+                                                            </div>
+                                                            <div class="col-6">
+                                                                <label class="form-label text-muted small fw-bold">Inode Hard</label>
+                                                                <input type="number" name="inode_hard" class="form-control" value="{{ details.inode_hard or 0 }}" min="0">
+                                                            </div>
+                                                        </div>
                                                         <button type="submit" class="btn btn-primary w-100">Save Changes</button>
                                                     </form>
                                                 </div>
@@ -156,7 +205,7 @@
                             </tr>
                             {% else %}
                             <tr>
-                                <td colspan="8" class="text-center py-4 text-muted">No plans found. Create one to get started.</td>
+                                <td colspan="9" class="text-center py-4 text-muted">No plans found. Create one to get started.</td>
                             </tr>
                             {% endfor %}
                         </tbody>

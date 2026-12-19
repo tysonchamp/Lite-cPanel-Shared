@@ -78,6 +78,10 @@ def _init_db(conn):
         "memory_max_mb INTEGER DEFAULT 1024",
         "tasks_max INTEGER DEFAULT 128",
         "io_weight INTEGER DEFAULT 100",
+        "disk_soft_mb INTEGER DEFAULT 0",
+        "disk_hard_mb INTEGER DEFAULT 0",
+        "inode_soft INTEGER DEFAULT 0",
+        "inode_hard INTEGER DEFAULT 0",
     ):
         try:
             cursor.execute(f"ALTER TABLE plans ADD COLUMN {col_def}")
@@ -174,6 +178,10 @@ def get_plans():
             "memory_max_mb": row['memory_max_mb'] if 'memory_max_mb' in keys and row['memory_max_mb'] is not None else 1024,
             "tasks_max": row['tasks_max'] if 'tasks_max' in keys and row['tasks_max'] is not None else 128,
             "io_weight": row['io_weight'] if 'io_weight' in keys and row['io_weight'] is not None else 100,
+            "disk_soft_mb": row['disk_soft_mb'] if 'disk_soft_mb' in keys and row['disk_soft_mb'] is not None else 0,
+            "disk_hard_mb": row['disk_hard_mb'] if 'disk_hard_mb' in keys and row['disk_hard_mb'] is not None else 0,
+            "inode_soft": row['inode_soft'] if 'inode_soft' in keys and row['inode_soft'] is not None else 0,
+            "inode_hard": row['inode_hard'] if 'inode_hard' in keys and row['inode_hard'] is not None else 0,
         }
     conn.close()
     return plans
@@ -189,7 +197,23 @@ def add_plan(
     memory_max_mb=1024,
     tasks_max=128,
     io_weight=100,
+    disk_soft_mb=0,
+    disk_hard_mb=0,
+    inode_soft=0,
+    inode_hard=0,
 ):
+    try:
+        ds = max(0, int(disk_soft_mb or 0))
+        dh = max(0, int(disk_hard_mb or 0))
+        ino_s = max(0, int(inode_soft or 0))
+        ino_h = max(0, int(inode_hard or 0))
+    except (TypeError, ValueError):
+        return False, "Quota values must be whole numbers (0 = no limit)."
+    if dh > 0 and ds > dh:
+        return False, "Soft disk quota cannot exceed hard disk quota."
+    if ino_h > 0 and ino_s > ino_h:
+        return False, "Soft inode quota cannot exceed hard inode quota."
+
     conn = _get_conn()
     cursor = conn.cursor()
     cursor.execute("SELECT name FROM plans WHERE name = ?", (name,))
@@ -201,14 +225,16 @@ def add_plan(
         """
         INSERT INTO plans (
             name, max_domains, max_databases, max_nextjs, max_mongodb, max_docker,
-            cpu_quota_percent, memory_max_mb, tasks_max, io_weight
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            cpu_quota_percent, memory_max_mb, tasks_max, io_weight,
+            disk_soft_mb, disk_hard_mb, inode_soft, inode_hard
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             name, int(max_domains), int(max_databases), int(max_nextjs),
             int(max_mongodb), int(max_docker),
             max(10, int(cpu_quota_percent)), max(128, int(memory_max_mb)),
             max(16, int(tasks_max)), max(10, min(10000, int(io_weight))),
+            ds, dh, ino_s, ino_h,
         )
     )
     conn.commit()
@@ -244,7 +270,23 @@ def update_plan(
     memory_max_mb=1024,
     tasks_max=128,
     io_weight=100,
+    disk_soft_mb=0,
+    disk_hard_mb=0,
+    inode_soft=0,
+    inode_hard=0,
 ):
+    try:
+        ds = max(0, int(disk_soft_mb or 0))
+        dh = max(0, int(disk_hard_mb or 0))
+        ino_s = max(0, int(inode_soft or 0))
+        ino_h = max(0, int(inode_hard or 0))
+    except (TypeError, ValueError):
+        return False, "Quota values must be whole numbers (0 = no limit)."
+    if dh > 0 and ds > dh:
+        return False, "Soft disk quota cannot exceed hard disk quota."
+    if ino_h > 0 and ino_s > ino_h:
+        return False, "Soft inode quota cannot exceed hard inode quota."
+
     conn = _get_conn()
     cursor = conn.cursor()
     cursor.execute("SELECT name FROM plans WHERE name = ?", (name,))
@@ -256,7 +298,8 @@ def update_plan(
         """
         UPDATE plans SET
             max_domains = ?, max_databases = ?, max_nextjs = ?, max_mongodb = ?, max_docker = ?,
-            cpu_quota_percent = ?, memory_max_mb = ?, tasks_max = ?, io_weight = ?
+            cpu_quota_percent = ?, memory_max_mb = ?, tasks_max = ?, io_weight = ?,
+            disk_soft_mb = ?, disk_hard_mb = ?, inode_soft = ?, inode_hard = ?
         WHERE name = ?
         """,
         (
@@ -264,6 +307,7 @@ def update_plan(
             int(max_mongodb), int(max_docker),
             max(10, int(cpu_quota_percent)), max(128, int(memory_max_mb)),
             max(16, int(tasks_max)), max(10, min(10000, int(io_weight))),
+            ds, dh, ino_s, ino_h,
             name,
         )
     )
@@ -277,6 +321,12 @@ def update_plan(
         for uname in plan_users:
             if isolation_mgr.is_user_isolated(uname):
                 isolation_mgr.apply_user_cgroups(uname)
+    except Exception:
+        pass
+    try:
+        import quota_mgr
+        for uname in plan_users:
+            quota_mgr.set_user_quota(uname, ds, dh, ino_s, ino_h)
     except Exception:
         pass
     return True, "Plan updated successfully."
@@ -339,6 +389,10 @@ def get_user_plan_limits(username):
             "memory_max_mb": row['memory_max_mb'] if 'memory_max_mb' in keys and row['memory_max_mb'] is not None else 1024,
             "tasks_max": row['tasks_max'] if 'tasks_max' in keys and row['tasks_max'] is not None else 128,
             "io_weight": row['io_weight'] if 'io_weight' in keys and row['io_weight'] is not None else 100,
+            "disk_soft_mb": row['disk_soft_mb'] if 'disk_soft_mb' in keys and row['disk_soft_mb'] is not None else 0,
+            "disk_hard_mb": row['disk_hard_mb'] if 'disk_hard_mb' in keys and row['disk_hard_mb'] is not None else 0,
+            "inode_soft": row['inode_soft'] if 'inode_soft' in keys and row['inode_soft'] is not None else 0,
+            "inode_hard": row['inode_hard'] if 'inode_hard' in keys and row['inode_hard'] is not None else 0,
         }
     return None
 

@@ -313,3 +313,228 @@ def get_all_users_quota_report():
         },
     }
 
+
+def _update_fstab_quota_options(mount_point, fs_type, fstab_path="/etc/fstab", backup_dir=None):
+    """
+    Safely add quota mount options for `mount_point` in `/etc/fstab` with backup and rollback.
+    Returns (changed: bool, ok: bool, message: str, backup_path: str | None).
+    """
+    import time
+
+    if not os.path.isfile(fstab_path):
+        return False, False, f"{fstab_path} not found.", None
+
+    with open(fstab_path, "r", encoding="utf-8", errors="replace") as f:
+        lines = f.readlines()
+
+    new_lines = []
+    found = False
+    changed = False
+
+    is_xfs = (fs_type == "xfs")
+    target_opts = ["uquota", "pquota"] if is_xfs else ["usrjquota=aquota.user", "jqfmt=vfsv0"]
+
+    for raw in lines:
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            new_lines.append(raw)
+            continue
+        parts = stripped.split()
+        if len(parts) >= 4 and parts[1] == mount_point:
+            found = True
+            opts = [o.strip() for o in parts[3].split(",") if o.strip()]
+            has_already = (
+                any(o in ("uquota", "usrquota") for o in opts)
+                if is_xfs
+                else any(o in ("usrquota", "usrjquota=aquota.user", "quota") or o.startswith("usrjquota=") for o in opts)
+            )
+            if has_already:
+                new_lines.append(raw)
+                continue
+            for to in target_opts:
+                if to not in opts:
+                    opts.append(to)
+            parts[3] = ",".join(opts)
+            # Pad remaining fields cleanly (dump & pass default 0 0 if missing)
+            while len(parts) < 6:
+                parts.append("0")
+            new_lines.append("\t".join(parts) + "\n")
+            changed = True
+        else:
+            new_lines.append(raw)
+
+    if not found:
+        return False, False, f"No entry matching mount point '{mount_point}' found in {fstab_path}.", None
+    if not changed:
+        return False, True, f"Quota options are already present for '{mount_point}' in {fstab_path}.", None
+
+    bdir = backup_dir or (_PROD_DATA_DIR if os.geteuid() == 0 else _FALLBACK_DATA_DIR)
+    os.makedirs(bdir, exist_ok=True)
+    backup_path = os.path.join(bdir, f"fstab.backup.{int(time.time())}")
+    shutil.copy2(fstab_path, backup_path)
+
+    tmp_path = f"{fstab_path}.litecpanel.tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        f.writelines(new_lines)
+    os.replace(tmp_path, fstab_path)
+
+    # Validate /etc/fstab syntax immediately if findmnt is available; rollback on error
+    if shutil.which("findmnt"):
+        chk = subprocess.run(
+            ["findmnt", "--verify", "--tab-file", fstab_path],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=10,
+        )
+        if chk.returncode != 0:
+            shutil.copy2(backup_path, fstab_path)
+            err = (chk.stderr or chk.stdout or "findmnt validation failed").strip()
+            return False, False, f"Rolled back {fstab_path} after validation error: {err}", backup_path
+
+    return True, True, f"Updated {fstab_path} for '{mount_point}' (backup: {backup_path}).", backup_path
+
+
+def apply_all_saved_quotas():
+    """Apply all saved user quota limits from quotas.json to the kernel."""
+    mi = get_home_mount_info()
+    if not mi["kernel_enforced"]:
+        return False, "Kernel quotas are not active yet on this mount."
+    limits = load_quota_limits()
+    if not limits:
+        return True, "No per-user quota limits configured to sync."
+    ok_cnt = 0
+    errors = []
+    for uname, rec in sorted(limits.items()):
+        ok, msg = _apply_kernel_quota(
+            uname,
+            int(rec.get("disk_soft_mb") or 0),
+            int(rec.get("disk_hard_mb") or 0),
+            int(rec.get("inode_soft") or 0),
+            int(rec.get("inode_hard") or 0),
+        )
+        if ok:
+            ok_cnt += 1
+        else:
+            errors.append(f"{uname}: {msg}")
+    if errors and ok_cnt == 0:
+        return False, "; ".join(errors)
+    if errors:
+        return False, f"Synced {ok_cnt} quota(s), warnings: {'; '.join(errors)}"
+    return True, f"Synced {ok_cnt} user quota(s) to kernel successfully."
+
+
+def enable_kernel_quotas():
+    """
+    Safely configure and enable Linux kernel disk & inode quotas on the mount backing /home:
+      1. Install `quota` (ext*) or `xfsprogs` (xfs) if missing
+      2. Back up & update `/etc/fstab` (validated with `findmnt --verify`, auto-rollback on error)
+      3. Remount target (or report reboot requirement for XFS root)
+      4. Run `quotacheck -cum` + `quotaon -v` (ext*)
+      5. Sync any previously saved user quotas
+    Returns (ok: bool, message: str, needs_reboot: bool).
+    """
+    if os.geteuid() != 0:
+        return False, "Enabling kernel quotas requires root privileges on the server.", False
+
+    mi = get_home_mount_info()
+    mp = mi["mount_point"]
+    fs_type = mi["fs_type"]
+    steps = []
+
+    if fs_type not in ("ext4", "ext3", "ext2", "xfs"):
+        return False, f"Automatic quota setup is supported on ext2/ext3/ext4 and XFS (detected: {fs_type}).", False
+
+    # 1. Ensure quota CLI tools are installed
+    need_pkg = None
+    if fs_type == "xfs" and not shutil.which("xfs_quota"):
+        need_pkg = "xfsprogs"
+    elif fs_type.startswith("ext") and (not shutil.which("setquota") or not shutil.which("quotacheck") or not shutil.which("quotaon")):
+        need_pkg = "quota"
+
+    if need_pkg:
+        env = os.environ.copy()
+        env["DEBIAN_FRONTEND"] = "noninteractive"
+        subprocess.run(["apt-get", "update", "-qq"], capture_output=True, stdin=subprocess.DEVNULL, env=env, timeout=120)
+        inst = subprocess.run(
+            ["apt-get", "install", "-y", need_pkg],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            env=env,
+            timeout=180,
+        )
+        if inst.returncode != 0:
+            err = (inst.stderr or inst.stdout or "").strip()
+            return False, f"Failed to install '{need_pkg}': {err}", False
+        steps.append(f"Installed '{need_pkg}'")
+
+    # 2. Backup & update /etc/fstab
+    changed, ok_fstab, fstab_msg, _ = _update_fstab_quota_options(mp, fs_type)
+    if not ok_fstab:
+        return False, fstab_msg, False
+    steps.append(fstab_msg)
+
+    # 3. XFS root requires reboot to activate uquota/pquota
+    if fs_type == "xfs":
+        if mp == "/":
+            return (
+                True,
+                " / ".join(steps) + ". XFS root filesystem requires a server reboot to activate uquota/pquota.",
+                True,
+            )
+        rm = subprocess.run(["mount", "-o", "remount", mp], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+        if rm.returncode != 0:
+            return (
+                True,
+                " / ".join(steps) + f". Live remount of {mp} failed ({(rm.stderr or rm.stdout).strip()}); reboot the server to activate XFS quotas.",
+                True,
+            )
+        steps.append(f"Remounted {mp}")
+    else:
+        # ext2/ext3/ext4 live remount + quotacheck + quotaon
+        rm = subprocess.run(["mount", "-o", "remount", mp], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+        if rm.returncode != 0:
+            err = (rm.stderr or rm.stdout or "").strip()
+            return (
+                False,
+                " / ".join(steps) + f". Remount failed: {err}. A server reboot may be required.",
+                True,
+            )
+        steps.append(f"Remounted {mp}")
+
+        # Turn off temporarily if already running so quotacheck can scan safely
+        subprocess.run(["quotaoff", "-v", mp], capture_output=True, stdin=subprocess.DEVNULL, timeout=20)
+        qc = subprocess.run(["quotacheck", "-cumf", mp], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=180)
+        if qc.returncode != 0:
+            # Try standard flags without -f
+            qc2 = subprocess.run(["quotacheck", "-cum", mp], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=180)
+            if qc2.returncode != 0:
+                err_qc = (qc2.stderr or qc2.stdout or qc.stderr or "").strip()
+                steps.append(f"quotacheck note: {err_qc[:140]}")
+        else:
+            steps.append(f"Initialized quota DB on {mp}")
+
+        qo = subprocess.run(["quotaon", "-v", mp], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+        qo_out = (qo.stdout or qo.stderr or "").strip()
+        if qo.returncode != 0 and "already" not in qo_out.lower() and "busy" not in qo_out.lower():
+            return (
+                False,
+                " / ".join(steps) + f". quotaon failed: {qo_out}. Reboot may be required to activate the quota kernel options.",
+                True,
+            )
+        steps.append(f"Enabled quotas on {mp}")
+
+    # 4. Sync any previously configured user limits
+    mi_after = get_home_mount_info()
+    if mi_after["kernel_enforced"]:
+        ok_sync, sync_msg = apply_all_saved_quotas()
+        steps.append(sync_msg)
+        return True, " • ".join(steps), False
+
+    return (
+        True,
+        " • ".join(steps) + " • Restart the server once so the kernel activates the updated /etc/fstab quota options.",
+        True,
+    )
+
