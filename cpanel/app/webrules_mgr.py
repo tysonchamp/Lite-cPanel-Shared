@@ -9,6 +9,7 @@ import urllib.parse
 
 _PROD_DATA_DIR = "/var/lib/lite-cpanel"
 _FALLBACK_DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+_PROD_STATUS_DIR = "/var/www/lite-cpanel-status"
 
 _NGINX_SNIPPETS_DIR = "/etc/nginx/snippets"
 _APACHE_RULES_DIR = "/etc/apache2/lite-rules"
@@ -34,6 +35,16 @@ def _get_data_dir():
 
 def _get_rules_path():
     return os.path.join(_get_data_dir(), "web_rules.json")
+
+
+def _get_status_pages_dir():
+    d = _PROD_STATUS_DIR if os.geteuid() == 0 else os.path.join(_FALLBACK_DATA_DIR, "status_pages")
+    os.makedirs(d, mode=0o755, exist_ok=True)
+    try:
+        os.chmod(d, 0o755)
+    except OSError:
+        pass
+    return d
 
 
 def _get_htpasswd_dir():
@@ -338,8 +349,25 @@ def _build_apache_snippet(domain, rules):
     maint = rules.get("maintenance") or {}
     if susp.get("enabled") or maint.get("enabled"):
         status_file = _write_status_page_file(domain, rules)
+        status_dir = os.path.dirname(status_file)
+        lines.append("<IfModule mod_proxy.c>")
+        lines.append("    ProxyPass /__lite_status.html !")
+        lines.append("</IfModule>")
         lines.append(f'Alias /__lite_status.html "{status_file}"')
+        lines.append(f'<Directory "{status_dir}">')
+        lines.append("    Options -Indexes")
+        lines.append("    AllowOverride None")
+        lines.append("    Require all granted")
+        lines.append("</Directory>")
         lines.append("ErrorDocument 503 /__lite_status.html")
+        if maint.get("enabled") and not susp.get("enabled"):
+            try:
+                ra = max(60, min(86400, int(maint.get("retry_after") or 3600)))
+            except (TypeError, ValueError):
+                ra = 3600
+            lines.append("<IfModule mod_headers.c>")
+            lines.append(f'    Header always set Retry-After "{ra}"')
+            lines.append("</IfModule>")
         lines.append("RewriteEngine On")
         lines.append("RewriteCond %{REQUEST_URI} !^/\\.well-known/acme-challenge/")
         lines.append("RewriteCond %{REQUEST_URI} !^/__lite_status\\.html$")
@@ -420,25 +448,30 @@ def sync_domain_webserver_rules(domain, config_paths=None):
                 os.remove(snip_path)
             errors.append(f"Nginx config test failed (rolled back): {(chk.stderr or chk.stdout).strip()[:200]}")
 
-    # Apache
-    ap_conf = config_paths.get("Apache")
-    if ap_conf and os.path.isfile(ap_conf):
+    # Apache (both HTTP and SSL vhosts if present)
+    ap_confs = [
+        p for k in ("Apache", "Apache SSL")
+        if (p := config_paths.get(k)) and os.path.isfile(p)
+    ]
+    if ap_confs:
         os.makedirs(_APACHE_RULES_DIR, exist_ok=True)
         snip_path = os.path.join(_APACHE_RULES_DIR, f"{d}.conf")
         old_snip = open(snip_path, "r", encoding="utf-8").read() if os.path.isfile(snip_path) else None
-        old_vhost = open(ap_conf, "r", encoding="utf-8").read()
+        old_vhosts = {p: open(p, "r", encoding="utf-8").read() for p in ap_confs}
 
         with open(snip_path, "w", encoding="utf-8") as f:
             f.write(_build_apache_snippet(d, rules))
-        _inject_include_if_missing(ap_conf, f"IncludeOptional {snip_path}", _APACHE_MARKER_RE, "</VirtualHost>")
+        for ap_conf in ap_confs:
+            _inject_include_if_missing(ap_conf, f"IncludeOptional {snip_path}", _APACHE_MARKER_RE, "</VirtualHost>")
 
         chk = subprocess.run(["apache2ctl", "configtest"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=15)
         if chk.returncode == 0:
             subprocess.run(["systemctl", "reload", "apache2"], capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
             reloaded.append("Apache")
         else:
-            with open(ap_conf, "w", encoding="utf-8") as f:
-                f.write(old_vhost)
+            for ap_conf, old_content in old_vhosts.items():
+                with open(ap_conf, "w", encoding="utf-8") as f:
+                    f.write(old_content)
             if old_snip is not None:
                 with open(snip_path, "w", encoding="utf-8") as f:
                     f.write(old_snip)
@@ -484,9 +517,11 @@ def _write_status_page_file(domain, rules):
     """Write a safe HTML 503 status page for Maintenance Mode or Account Suspension."""
     import html as _html
 
-    d_dir = os.path.join(_get_data_dir(), "status_pages")
-    os.makedirs(d_dir, exist_ok=True)
-    path = os.path.join(d_dir, f"{domain}.html")
+    d_dir = _get_status_pages_dir()
+    safe_dom = str(domain or "").strip().lower()
+    if not _SAFE_DOMAIN_RE.match(safe_dom):
+        raise ValueError("Invalid domain name.")
+    path = os.path.join(d_dir, f"{safe_dom}.html")
     susp = rules.get("account_suspended") or {}
     maint = rules.get("maintenance") or {}
     if susp.get("enabled"):
