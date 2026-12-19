@@ -2,6 +2,9 @@
 
 ## 20.12.2026 (Suspend/Maintenance, DB Maintenance & Slow Digest, Web Rules, Uptime/SSL, Quotas & Polish)
 
+- **One-Click Fail2ban Integration (`login_security_mgr.py`, `routes_admin.py`, `admin_security.html`)**:
+  - Added live Fail2ban status inspection (`get_fail2ban_status()`), one-click **Install & Apply / Re-sync Fail2ban Config** (`apply_fail2ban_integration()`), and **Remove** (`remove_fail2ban_integration()`), syncing full-IP bans (all ports) via a custom CSF action (`/etc/fail2ban/action.d/lite-cpanel-csf.conf`) when CSF is installed or `iptables-allports` otherwise; also switched `_sync_csf_ban()` temporary denials from port `2083`-only to full-IP bans across all ports.
+
 - **Per-User Self-Service Backups (`user_backup_mgr.py`, `run_user_backups.py`, `routes_system.py`, `user_backups.html`, `base.html`)**:
   - Added `/my-backups` (sidebar: **Files & Automation → My Backups** for shared accounts; admins can inspect/manage any account via `?user=<username>`).
   - Lets shared users trigger on-demand backups of `/home/<user>/public_html` and/or selected owned MySQL databases (gzipped `.sql.gz`), download/delete their own snapshots (plus read-only download/restore of matching system backups), and restore from self-service, owned system, or uploaded archives with optional pre-restore safety snapshots and strict RBAC/path-traversal protection.

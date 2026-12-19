@@ -2,6 +2,8 @@ import ipaddress
 import json
 import logging
 import os
+import re
+import shutil
 import sqlite3
 import subprocess
 import threading
@@ -415,7 +417,7 @@ def _sync_csf_ban(ip, ttl_seconds, reason):
         import csf_mgr
         comment = f"Lite-cPanel: {reason}"[:120]
         if ttl_seconds and ttl_seconds > 0:
-            ok, _ = csf_mgr.csf_temp_ip_action("deny", ip, int(ttl_seconds), ports="2083", comment=comment)
+            ok, _ = csf_mgr.csf_temp_ip_action("deny", ip, int(ttl_seconds), comment=comment)
         else:
             ok, _ = csf_mgr.csf_ip_action("deny", ip, comment=comment)
         return bool(ok)
@@ -738,21 +740,260 @@ def get_security_summary():
     }
 
 
+_FAIL2BAN_FILTER_PATH = "/etc/fail2ban/filter.d/lite-cpanel.conf"
+_FAIL2BAN_JAIL_PATH = "/etc/fail2ban/jail.d/lite-cpanel.local"
+_FAIL2BAN_ACTION_PATH = "/etc/fail2ban/action.d/lite-cpanel-csf.conf"
+
+
 def get_fail2ban_snippets():
-    """Return copy-ready Fail2ban filter & jail snippets for /var/log/lite-cpanel-auth.log."""
+    """Return Fail2ban filter, jail, and optional CSF whole-IP ban action synced to current settings."""
+    settings = get_settings()
+    use_csf = _csf_available()
+    max_retry = max(1, int(settings.get("max_attempts") or 5))
+    find_time = max(60, int(settings.get("window_minutes") or 15) * 60)
+    ban_mins = int(settings.get("ban_duration_minutes") or 0)
+    ban_time = -1 if ban_mins == 0 else max(60, ban_mins * 60)
+
     filter_conf = (
         "[Definition]\n"
         "failregex = ^.*lite-cpanel-auth: event=login_failed user=.* rhost=<HOST>(?:\\s|$)\n"
         "ignoreregex =\n"
     )
-    jail_conf = (
-        "[lite-cpanel]\n"
-        "enabled = true\n"
-        "port = 2083\n"
-        "filter = lite-cpanel\n"
-        f"logpath = {_FAIL2BAN_LOG_FILE}\n"
-        "maxretry = 5\n"
-        "findtime = 900\n"
-        "bantime = 3600\n"
-    )
-    return {"filter_conf": filter_conf, "jail_conf": jail_conf, "log_path": _FAIL2BAN_LOG_FILE}
+    action_conf = ""
+    if use_csf:
+        csf_bin = shutil.which("csf") or "/usr/sbin/csf"
+        if ban_time == -1:
+            ban_cmd = f'{csf_bin} -d <ip> "Fail2ban: lite-cpanel"'
+            unban_cmd = f"{csf_bin} -dr <ip>"
+        else:
+            ban_cmd = f'{csf_bin} -td <ip> {ban_time} "Fail2ban: lite-cpanel"'
+            unban_cmd = f"{csf_bin} -tr <ip>"
+        action_conf = (
+            "[Definition]\n"
+            "actionstart =\n"
+            "actionstop =\n"
+            "actioncheck =\n"
+            f"actionban = {ban_cmd}\n"
+            f"actionunban = {unban_cmd}\n"
+        )
+        jail_conf = (
+            "[lite-cpanel]\n"
+            "enabled = true\n"
+            "filter = lite-cpanel\n"
+            f"logpath = {_FAIL2BAN_LOG_FILE}\n"
+            f"maxretry = {max_retry}\n"
+            f"findtime = {find_time}\n"
+            f"bantime = {ban_time}\n"
+            "banaction = lite-cpanel-csf\n"
+        )
+        ban_mode = "csf_allports"
+    else:
+        jail_conf = (
+            "[lite-cpanel]\n"
+            "enabled = true\n"
+            "filter = lite-cpanel\n"
+            f"logpath = {_FAIL2BAN_LOG_FILE}\n"
+            f"maxretry = {max_retry}\n"
+            f"findtime = {find_time}\n"
+            f"bantime = {ban_time}\n"
+            "banaction = iptables-allports\n"
+        )
+        ban_mode = "iptables_allports"
+    return {
+        "filter_conf": filter_conf,
+        "jail_conf": jail_conf,
+        "action_conf": action_conf,
+        "ban_mode": ban_mode,
+        "use_csf": use_csf,
+        "log_path": _FAIL2BAN_LOG_FILE,
+        "filter_path": _FAIL2BAN_FILTER_PATH,
+        "jail_path": _FAIL2BAN_JAIL_PATH,
+        "action_path": _FAIL2BAN_ACTION_PATH,
+    }
+
+
+def get_fail2ban_status():
+    """Inspect whether Fail2ban is installed, running, and configured with the lite-cpanel jail."""
+    installed = bool(shutil.which("fail2ban-client"))
+    configured = os.path.isfile(_FAIL2BAN_FILTER_PATH) and os.path.isfile(_FAIL2BAN_JAIL_PATH)
+    service_active = False
+    jail_active = False
+    banned_count = 0
+
+    if installed and os.geteuid() == 0:
+        try:
+            p = subprocess.run(
+                ["systemctl", "is-active", "--quiet", "fail2ban"],
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                timeout=5,
+            )
+            service_active = (p.returncode == 0)
+        except Exception:
+            service_active = False
+
+        if service_active:
+            try:
+                jp = subprocess.run(
+                    ["fail2ban-client", "status", "lite-cpanel"],
+                    capture_output=True,
+                    text=True,
+                    stdin=subprocess.DEVNULL,
+                    timeout=5,
+                )
+                if jp.returncode == 0:
+                    jail_active = True
+                    m = re.search(r"Currently banned:\s*(\d+)", jp.stdout or "")
+                    if m:
+                        banned_count = int(m.group(1))
+            except Exception:
+                jail_active = False
+
+    return {
+        "installed": installed,
+        "service_active": service_active,
+        "configured": configured,
+        "jail_active": jail_active,
+        "banned_count": banned_count,
+        "filter_path": _FAIL2BAN_FILTER_PATH,
+        "jail_path": _FAIL2BAN_JAIL_PATH,
+        "log_path": _FAIL2BAN_LOG_FILE,
+    }
+
+
+def apply_fail2ban_integration():
+    """One-click install (if needed), write filter/jail configs, enable auth log, and reload Fail2ban."""
+    if os.geteuid() != 0:
+        return False, "Root privileges are required to configure Fail2ban."
+
+    steps = []
+    # 1. Install fail2ban if missing
+    if not shutil.which("fail2ban-client"):
+        if not shutil.which("apt-get"):
+            return False, "Fail2ban is not installed and apt-get is unavailable."
+        env = os.environ.copy()
+        env["DEBIAN_FRONTEND"] = "noninteractive"
+        try:
+            subprocess.run(
+                ["apt-get", "update", "-qq"],
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                env=env,
+                timeout=120,
+            )
+            inst = subprocess.run(
+                ["apt-get", "install", "-y", "fail2ban"],
+                capture_output=True,
+                text=True,
+                stdin=subprocess.DEVNULL,
+                env=env,
+                timeout=240,
+            )
+            if inst.returncode != 0 or not shutil.which("fail2ban-client"):
+                err = (inst.stderr or inst.stdout or "apt-get install fail2ban failed").strip()[:220]
+                return False, f"Failed to install Fail2ban: {err}"
+            steps.append("Installed fail2ban")
+        except Exception as e:
+            return False, f"Failed to install Fail2ban: {e}"
+
+    # 2. Ensure auth log file exists and logging toggle is enabled
+    try:
+        os.makedirs(os.path.dirname(_FAIL2BAN_LOG_FILE), exist_ok=True)
+        if not os.path.exists(_FAIL2BAN_LOG_FILE):
+            with open(_FAIL2BAN_LOG_FILE, "a", encoding="utf-8"):
+                pass
+        os.chmod(_FAIL2BAN_LOG_FILE, 0o640)
+    except OSError as e:
+        return False, f"Could not prepare {_FAIL2BAN_LOG_FILE}: {e}"
+
+    save_settings({"fail2ban_log_enabled": True})
+
+    # 3. Write filter, optional CSF whole-IP action, & jail configs
+    snippets = get_fail2ban_snippets()
+    try:
+        os.makedirs(os.path.dirname(_FAIL2BAN_FILTER_PATH), exist_ok=True)
+        os.makedirs(os.path.dirname(_FAIL2BAN_JAIL_PATH), exist_ok=True)
+        with open(_FAIL2BAN_FILTER_PATH, "w", encoding="utf-8") as f:
+            f.write(snippets["filter_conf"])
+        os.chmod(_FAIL2BAN_FILTER_PATH, 0o644)
+        if snippets.get("use_csf") and snippets.get("action_conf"):
+            os.makedirs(os.path.dirname(_FAIL2BAN_ACTION_PATH), exist_ok=True)
+            with open(_FAIL2BAN_ACTION_PATH, "w", encoding="utf-8") as f:
+                f.write(snippets["action_conf"])
+            os.chmod(_FAIL2BAN_ACTION_PATH, 0o644)
+            steps.append("Wrote CSF full-IP ban action")
+        elif os.path.isfile(_FAIL2BAN_ACTION_PATH):
+            os.remove(_FAIL2BAN_ACTION_PATH)
+        with open(_FAIL2BAN_JAIL_PATH, "w", encoding="utf-8") as f:
+            f.write(snippets["jail_conf"])
+        os.chmod(_FAIL2BAN_JAIL_PATH, 0o644)
+        steps.append("Wrote lite-cpanel filter & jail")
+    except OSError as e:
+        return False, f"Failed to write Fail2ban config files: {e}"
+
+    # 4. Enable/start/reload fail2ban and verify jail status
+    try:
+        subprocess.run(
+            ["systemctl", "enable", "--now", "fail2ban"],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=20,
+        )
+        rl = subprocess.run(
+            ["fail2ban-client", "reload"],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=20,
+        )
+        if rl.returncode != 0:
+            subprocess.run(
+                ["systemctl", "restart", "fail2ban"],
+                capture_output=True,
+                text=True,
+                stdin=subprocess.DEVNULL,
+                timeout=20,
+            )
+        st = subprocess.run(
+            ["fail2ban-client", "status", "lite-cpanel"],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=10,
+        )
+        if st.returncode != 0:
+            err = (st.stderr or st.stdout or rl.stderr or rl.stdout or "jail not active").strip()[:220]
+            return False, f"Configs written, but Fail2ban jail failed to activate: {err}"
+        steps.append("Reloaded Fail2ban (lite-cpanel jail active)")
+    except Exception as e:
+        return False, f"Configs written, but failed to reload Fail2ban: {e}"
+
+    return True, " / ".join(steps)
+
+
+def remove_fail2ban_integration():
+    """Remove lite-cpanel Fail2ban filter & jail configs and reload Fail2ban if running."""
+    if os.geteuid() != 0:
+        return False, "Root privileges are required to modify Fail2ban."
+    removed = []
+    for p in (_FAIL2BAN_JAIL_PATH, _FAIL2BAN_FILTER_PATH, _FAIL2BAN_ACTION_PATH):
+        if os.path.isfile(p):
+            try:
+                os.remove(p)
+                removed.append(os.path.basename(p))
+            except OSError as e:
+                return False, f"Failed to remove {p}: {e}"
+    if shutil.which("fail2ban-client"):
+        try:
+            subprocess.run(
+                ["fail2ban-client", "reload"],
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                timeout=15,
+            )
+        except Exception:
+            pass
+    if removed:
+        return True, f"Removed Fail2ban config ({', '.join(removed)}) and reloaded Fail2ban."
+    return True, "No lite-cpanel Fail2ban config files were present."
