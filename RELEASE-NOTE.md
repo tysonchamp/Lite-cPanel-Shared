@@ -2,6 +2,9 @@
 
 ## 19.12.2026 (OS Updates Dashboard Card & Live APT Package Manager)
 
+- **Admin Dashboard Resource Overview Tiles (`routes_dashboard.py`, `dashboard.html`)**:
+  - Added clickable **Overview & Quick Links** KPI tiles on the Root Panel Dashboard showing live counts for **Accounts**, **Domains**, **Next.js Apps**, **Docker Apps**, **MySQL DBs**, **MongoDB**, and **FTP Accounts**, each linking directly to its management page (`/admin/users`, `/domains`, `/nextjs`, `/docker`, `/databases`, `/mongodb`, `/ftp`).
+
 - **OS Updates (APT) Dashboard Card & Dedicated Live Updater (`os_updates_mgr.py`, `routes_system.py`, `routes_dashboard.py`, `server_updates.html`, `dashboard.html`, `base.html`)**:
   - Added an **OS Updates (APT)** status card to the Admin System Dashboard showing total available updates, security patch count, reboot-required badge, OS name, last-checked timestamp, an on-demand refresh button (`apt update`), and a direct link to `/server-updates`.
   - Added a dedicated **OS & Package Updates** page (`/server-updates`, admin-only, linked from the Dashboard card and Server Admin sidebar) listing all upgradable APT packages with search, category filters (`Security`, `Kernel`, `Runtime`, `System`), per-package **Update**, **Security Only**, **Update Selected**, and **Upgrade All (`apt upgrade`)** actions.

@@ -90,6 +90,55 @@ def get_os_update_summary_cached(refresh=False, run_apt_update=False):
         }
 
 
+def get_resource_counts():
+    """Return live admin resource counts across accounts, sites, apps, databases, and FTP."""
+    counts = {
+        'users': 0,
+        'domains': 0,
+        'nextjs_apps': 0,
+        'docker_apps': 0,
+        'mysql_dbs': 0,
+        'mongodb_dbs': 0,
+        'ftp_accounts': 0,
+    }
+    try:
+        from hosting_mgr import get_users
+        counts['users'] = len(get_users() or {})
+    except Exception:
+        pass
+    try:
+        from domains_mgr import get_virtual_hosts
+        counts['domains'] = len(get_virtual_hosts('admin') or [])
+    except Exception:
+        pass
+    try:
+        from nextjs_mgr import get_nextjs_apps
+        counts['nextjs_apps'] = len(get_nextjs_apps('admin') or [])
+    except Exception:
+        pass
+    try:
+        from docker_mgr import get_docker_apps
+        counts['docker_apps'] = len(get_docker_apps('admin') or [])
+    except Exception:
+        pass
+    try:
+        from database_mgr import get_databases as get_mysql_databases
+        counts['mysql_dbs'] = len(get_mysql_databases() or [])
+    except Exception:
+        pass
+    try:
+        from mongodb_mgr import get_databases as get_mongo_databases
+        counts['mongodb_dbs'] = len(get_mongo_databases('admin') or [])
+    except Exception:
+        pass
+    try:
+        from ftp_mgr import get_ftp_users
+        counts['ftp_accounts'] = len(get_ftp_users() or [])
+    except Exception:
+        pass
+    return counts
+
+
 def get_backup_summary():
     summary = {
         'enabled': False,
@@ -599,6 +648,7 @@ def dashboard():
             DASHBOARD_CACHE['last_user_disk_update'] = time.time()
 
         admin_overview = {
+            'resource_counts': get_resource_counts(),
             'cpanel_update': cpanel_upd,
             'os_update': os_upd,
             'backup': get_backup_summary(),
