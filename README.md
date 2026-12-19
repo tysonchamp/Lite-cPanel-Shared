@@ -437,21 +437,7 @@ Please follow [Conventional Commits](https://www.conventionalcommits.org/) for c
 
 ## Roadmap
 
-- [ ] Email server management (Postfix/Dovecot)
-- [x] Built-in DNS management (BIND9 authoritative server, Root Nameservers & per-user DNS zones)
-- [x] Automated backups (scheduled tar/mysqldump with remote upload)
-- [x] Multi-user support with role-based access control & full account resource cleanup
-- [x] Multi-PHP Manager (PHP 7.0–8.5, per-domain switching, isolated updater & INI editor)
-- [x] Safe per-domain virtual host & Next.js app deletion with main domain protection
-- [x] Node.js & Next.js Process Manager (PM2 with NVM & boot resurrection)
-- [x] Let's Encrypt auto-renewal via cron
-- [x] Docker containerization support
-- [x] Web-based terminal (xterm.js integration)
-- [x] MongoDB & Mongo Express management
-- [x] File Manager with Ace Code Editor, Copy/Move, Bulk Delete & Permissions/Ownership fixer
-- [x] User Account & Process Isolation (sandboxed PHP-FPM/Next.js/cron, kernel hardening, AppArmor & `cgroups v2`)
-- [x] Lite cPanel to Lite cPanel Data Migration (SSH pull & portable `.tar.gz` bundles)
-- [x] Per-User PHP-FPM & MySQL Slow Query Log Managers with CWP-style Admin Dashboard telemetry
+Read the [UPCOMING_FEATURES](UPCOMING_FEATURES)
 
 ---
 

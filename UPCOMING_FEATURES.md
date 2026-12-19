@@ -1,0 +1,47 @@
+# Upcoming Features
+
+A roadmap of planned enhancements and feature ideas for **Lite cPanel**.
+
+> Items below are not yet implemented. Completed features are tracked in [README.md](README.md) and [RELEASE-NOTE.md](RELEASE-NOTE.md).
+
+---
+
+## 1. Security & Access Control
+- [ ] **Two-Factor Authentication (2FA / TOTP)** — Authenticator-app 2FA for `admin` and shared user logins, plus one-time recovery codes.
+- [ ] **Brute-Force Protection, Login Audit Log & IP Restrictions** — Track failed and successful panel logins, auto-ban repeat offenders (integrated with CSF / Fail2ban), and add optional IP allowlisting for the Admin panel (`:2083`).
+- [ ] **SSH Key Manager & Per-User SSH Controls** — Upload/manage SSH public keys, toggle shell access per account, and view active SSH sessions.
+- [ ] **Admin & User Activity Audit Trail** — Record sensitive actions (user created/deleted, DB dropped, backup restored, `php.ini` updated, server reboot triggered) with actor, IP, and timestamp.
+
+## 2. Web Hosting & Developer Experience
+- [ ] **Email Server / Mailboxes (Postfix + Dovecot + Roundcube)** — Mailbox management, forwarders, autoresponders, mail queue viewer, and automatic DKIM/SPF/DMARC records in BIND9 DNS. *(Optionally paired with a lightweight SMTP Relay setup for transactional mail.)*
+- [ ] **Per-User PHP INI Editor** — Allow isolated users (and admins) to customize safe directives (`memory_limit`, `upload_max_filesize`, `post_max_size`, `max_execution_time`, `display_errors`, `date.timezone`) per `lite-php-fpm-<ver>-<user>.service` pool instead of sharing only the global `php.ini`.
+- [ ] **Additional Runtimes & Databases** — Redis / Memcached manager, PostgreSQL manager, and Python (FastAPI / Django) + generic Node.js / Express app hosting alongside Next.js.
+- [ ] **Redirect Manager, Custom Error Pages & Directory Protection** — UI for 301/302 redirects, custom `404`/`500` error pages, hotlink protection, and `.htpasswd` basic-auth folders per domain.
+- [ ] **Staging / Clone Site** — One-click clone of a WordPress or PHP site + database to a staging subdomain (`staging.domain.com`) with push-to-live support.
+
+## 3. Monitoring, Alerts & Reliability
+- [ ] **Alert Notifications (Email / Telegram / Slack / Webhook)** — Notifications for high CPU/RAM/disk usage, service crashes (`nginx`, `mariadb`, `lite-php-fpm-*`), expiring SSL certificates, backup status, and pending security OS updates.
+- [ ] **Historical Resource Graphs** — Time-series charts (`1h` / `24h` / `7d` / `30d`) for CPU, RAM, disk, network bandwidth, and MySQL QPS/connections instead of only point-in-time metrics.
+- [ ] **Uptime & SSL Expiry Monitor** — Periodic checks for hosted domains, HTTP status codes, response latency, and days remaining until Let's Encrypt renewal/expiry.
+- [ ] **Disk Quota Enforcement & Inode Tracking** — Hard filesystem quotas (`usrquota` / `prjquota`) and per-user inode usage alongside the existing `/home/<user>` disk usage table.
+
+## 4. Backups, Billing & Multi-Tenancy
+- [ ] **Per-User Self-Service Backups** — Let shared accounts schedule, trigger, download, and restore backups of only their own files and databases.
+- [ ] **Reseller Accounts & REST API / Webhooks** — Intermediate reseller role (managing assigned users/plans) and token-authenticated REST API for external billing platforms (WHMCS, Blesta, custom automation).
+- [ ] **Account Suspend / Unsuspend UI & Maintenance Mode** — One-click account suspension page without deleting data, plus a per-domain maintenance mode toggle.
+- [ ] **Database Auto-Maintenance & Slow Query Digest** — Scheduled/manual `OPTIMIZE TABLE`, table repair, and aggregated summaries of top repeated slow queries across databases.
+
+## 5. Operational Polish
+- [ ] **Scheduled Security Auto-Updates & Maintenance Windows** — Optional unattended security upgrades with notification summaries and configurable reboot windows.
+- [ ] **Live Log Streaming & Search** — Real-time tail and search/filter across Nginx, Apache, PHP-FPM error/slow logs, MySQL error logs, and `journalctl` output for `lite-php-fpm-*` and `lite-nextjs-*` units.
+- [ ] **Multi-Server / Cluster Mode** — Manage multiple Lite cPanel nodes from a single dashboard, building on the existing SSH migration layer.
+- [ ] **Dark Mode & White-Label Branding** — Theme toggle plus customizable logo, panel name, login banner, and accent colors.
+
+---
+
+## Suggested Implementation Order
+1. **Quick Wins & High Security Value**: 2FA (TOTP), Login Audit Log, Per-User PHP INI Editor, Account Suspend/Unsuspend
+2. **Operations & Reliability**: Alert Notifications (Telegram/Email/Webhook), Historical Resource Graphs, Live Log Streaming
+3. **Platform Growth**: Per-User Self-Service Backups, REST API / Webhooks, Redis / PostgreSQL managers
+4. **Major Additions**: Email Server (or SMTP Relay), Reseller Accounts, Staging/Clone Sites, Multi-Server Mode
+
