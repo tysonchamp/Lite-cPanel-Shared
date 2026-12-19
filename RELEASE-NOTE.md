@@ -1,6 +1,11 @@
 # Updates:
 
-## 20.12.2026 (Brute-Force Protection, Login Audit Log & Admin IP Allowlist)
+## 20.12.2026 (Collapsible Searchable Sidebar, Brute-Force Protection & Admin IP Allowlist)
+
+- **Collapsible Searchable Sidebar Navigation (`base.html`)**:
+  - Converted sidebar sections into collapsible accordion groups with animated chevrons, item counts, active-group indicator dots, **Expand All / Collapse All** controls, and `localStorage` persistence (while always keeping the active route's group expanded).
+  - Added a live **Search menu... (`/`)** box that filters items by label, keywords, and section name (auto-expanding matching groups), with `/` focus and `Escape` clear keyboard shortcuts.
+  - Added desktop **collapse/expand rail mode** (`266px` ↔ `74px` icon-only rail with hover tooltips and rail search button), keeping mobile drawer behavior intact.
 
 - **Brute-Force Protection, Login Audit Log & IP Restrictions (`login_security_mgr.py`, `routes_auth.py`, `routes_admin.py`, `cpanel.py`, `admin_security.html`, `base.html`)**:
   - Added SQLite-backed `login_security_mgr.py` (stored outside Git at `/var/lib/lite-cpanel/login_security.db`) tracking `login_success`, `login_failed`, `login_blocked_ban`, `login_blocked_allowlist`, `auto_ban`, `manual_ban`, `manual_unban`, and `logout` events with retention pruning.

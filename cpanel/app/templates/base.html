@@ -21,6 +21,7 @@
             --cp-primary-hover: #1d4ed8;
             --cp-primary-soft: rgba(37, 99, 235, 0.10);
             --cp-sidebar-w: 266px;
+            --cp-sidebar-collapsed-w: 74px;
             --cp-radius: 14px;
         }
 
@@ -40,32 +41,49 @@
             top: 0;
             bottom: 0;
             left: 0;
-            padding: 18px 12px 24px;
+            padding: 16px 12px 24px;
             overflow-y: auto;
+            overflow-x: hidden;
             box-shadow: 6px 0 24px rgba(2, 6, 23, 0.16);
-            transition: transform 0.25s ease;
+            transition: width 0.22s ease, transform 0.25s ease;
             z-index: 1040;
+            display: flex;
+            flex-direction: column;
         }
         .sidebar::-webkit-scrollbar { width: 5px; }
         .sidebar::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.25); border-radius: 10px; }
 
         .sidebar-brand {
-            padding: 8px 10px 18px;
+            padding: 6px 6px 14px;
             border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-            margin-bottom: 14px;
+            margin-bottom: 12px;
             display: flex;
             flex-direction: column;
             align-items: center;
-            gap: 10px;
+            gap: 9px;
+            flex-shrink: 0;
         }
         .sidebar-logo-wrap {
             background: rgba(255, 255, 255, 0.96);
             border-radius: 12px;
-            padding: 8px 16px;
+            padding: 7px 14px;
             box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
             display: inline-flex;
             align-items: center;
             justify-content: center;
+        }
+        .sidebar-logo-mini {
+            display: none;
+            width: 38px;
+            height: 38px;
+            border-radius: 11px;
+            background: linear-gradient(135deg, #2563eb, #4f46e5);
+            color: #fff;
+            font-weight: 800;
+            font-size: 0.95rem;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35);
         }
         .sidebar-role-pill {
             font-size: 0.68rem;
@@ -77,36 +95,207 @@
             background: rgba(59, 130, 246, 0.16);
             color: #93c5fd;
             border: 1px solid rgba(59, 130, 246, 0.28);
+            white-space: nowrap;
         }
 
-        .sidebar-section {
+        /* Sidebar Search */
+        .sidebar-search-wrap {
+            position: relative;
+            margin-bottom: 8px;
+            flex-shrink: 0;
+        }
+        .sidebar-search-icon {
+            position: absolute;
+            left: 11px;
+            top: 50%;
+            transform: translateY(-50%);
+            color: #64748b;
+            font-size: 0.78rem;
+            pointer-events: none;
+        }
+        .sidebar-search {
+            width: 100%;
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid rgba(148, 163, 184, 0.18);
+            color: #f8fafc;
+            border-radius: 10px;
+            padding: 7px 30px 7px 32px;
+            font-size: 0.8rem;
+            outline: none;
+            transition: border-color 0.15s ease, background 0.15s ease;
+        }
+        .sidebar-search::placeholder { color: #64748b; }
+        .sidebar-search:focus {
+            background: rgba(255, 255, 255, 0.10);
+            border-color: rgba(59, 130, 246, 0.65);
+            box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.20);
+        }
+        .sidebar-search-clear {
+            position: absolute;
+            right: 7px;
+            top: 50%;
+            transform: translateY(-50%);
+            background: transparent;
+            border: 0;
+            color: #94a3b8;
+            font-size: 0.76rem;
+            padding: 2px 5px;
+            cursor: pointer;
+            display: none;
+        }
+        .sidebar-search-clear:hover { color: #fff; }
+        .sidebar-controls {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 4px 8px;
+            margin-bottom: 4px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+            flex-shrink: 0;
+        }
+        .sidebar-ctrl-btn {
+            background: transparent;
+            border: 0;
+            color: #64748b;
+            font-size: 0.68rem;
+            font-weight: 600;
+            padding: 2px 5px;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: color 0.15s ease, background 0.15s ease;
+        }
+        .sidebar-ctrl-btn:hover {
+            color: #e2e8f0;
+            background: rgba(255, 255, 255, 0.06);
+        }
+        .sidebar-search-empty {
+            display: none;
+            text-align: center;
+            padding: 20px 10px;
+            color: #64748b;
+            font-size: 0.78rem;
+        }
+        .sidebar-rail-search-btn {
+            display: none;
+            width: 44px;
+            height: 36px;
+            margin: 0 auto 10px;
+            border-radius: 10px;
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid rgba(148, 163, 184, 0.18);
+            color: #94a3b8;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+        }
+        .sidebar-rail-search-btn:hover {
+            background: rgba(255, 255, 255, 0.12);
+            color: #fff;
+        }
+
+        /* Collapsible Groups */
+        .nav-group {
+            margin-bottom: 4px;
+        }
+        .nav-group-toggle {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            background: transparent;
+            border: 0;
+            color: #64748b;
             font-size: 0.66rem;
             font-weight: 700;
             text-transform: uppercase;
             letter-spacing: 0.09em;
+            padding: 9px 11px 6px;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: color 0.15s ease, background 0.15s ease;
+        }
+        .nav-group-toggle:hover {
+            color: #cbd5e1;
+            background: rgba(255, 255, 255, 0.04);
+        }
+        .nav-group.has-active > .nav-group-toggle {
+            color: #93c5fd;
+        }
+        .nav-group-label {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            min-width: 0;
+            white-space: nowrap;
+        }
+        .nav-group-active-dot {
+            display: none;
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: #3b82f6;
+            flex-shrink: 0;
+        }
+        .nav-group.has-active:not(.open) .nav-group-active-dot {
+            display: inline-block;
+        }
+        .nav-group-meta {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            flex-shrink: 0;
+        }
+        .nav-group-count {
+            font-size: 0.62rem;
+            font-weight: 700;
             color: #64748b;
-            padding: 12px 14px 5px;
+            background: rgba(255, 255, 255, 0.06);
+            padding: 1px 6px;
+            border-radius: 999px;
+            transition: opacity 0.15s ease;
+        }
+        .nav-group.open .nav-group-count {
+            opacity: 0;
+        }
+        .nav-group-chevron {
+            font-size: 0.62rem;
+            transition: transform 0.2s ease;
+        }
+        .nav-group.open .nav-group-chevron {
+            transform: rotate(90deg);
+        }
+        .nav-group-items {
+            display: none;
+            padding: 2px 0 4px;
+        }
+        .nav-group.open > .nav-group-items {
+            display: block;
         }
 
         .sidebar a {
             display: flex;
             align-items: center;
-            padding: 9px 13px;
+            padding: 8px 12px;
             margin-bottom: 2px;
             border-radius: 10px;
             color: #94a3b8;
             text-decoration: none;
-            font-size: 0.85rem;
+            font-size: 0.84rem;
             font-weight: 500;
-            transition: all 0.18s ease;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            transition: all 0.16s ease;
         }
         .sidebar a i {
             width: 20px;
             margin-right: 11px;
-            font-size: 0.96rem;
+            font-size: 0.94rem;
             text-align: center;
-            opacity: 0.8;
-            transition: all 0.18s ease;
+            opacity: 0.82;
+            flex-shrink: 0;
+            transition: all 0.16s ease;
         }
         .sidebar a:hover {
             background: rgba(255, 255, 255, 0.07);
@@ -137,12 +326,55 @@
         }
         .sidebar-backdrop.show { display: block; }
 
+        /* Desktop Collapsed Rail Mode */
+        @media (min-width: 992px) {
+            body.sidebar-collapsed .sidebar {
+                width: var(--cp-sidebar-collapsed-w);
+                padding: 16px 8px 20px;
+            }
+            body.sidebar-collapsed .main-content {
+                margin-left: var(--cp-sidebar-collapsed-w);
+            }
+            body.sidebar-collapsed .sidebar-logo-wrap,
+            body.sidebar-collapsed .sidebar-role-pill,
+            body.sidebar-collapsed .sidebar-search-wrap,
+            body.sidebar-collapsed .sidebar-controls,
+            body.sidebar-collapsed .nav-group-toggle,
+            body.sidebar-collapsed .nav-text,
+            body.sidebar-collapsed .sidebar-search-empty {
+                display: none !important;
+            }
+            body.sidebar-collapsed .sidebar-logo-mini {
+                display: inline-flex;
+            }
+            body.sidebar-collapsed .sidebar-rail-search-btn {
+                display: inline-flex;
+            }
+            body.sidebar-collapsed .nav-group-items {
+                display: block !important;
+                padding: 2px 0;
+                border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+                margin-bottom: 4px;
+            }
+            body.sidebar-collapsed .nav-group:last-of-type .nav-group-items {
+                border-bottom: 0;
+            }
+            body.sidebar-collapsed .sidebar a.nav-link-item {
+                justify-content: center;
+                padding: 9px 0;
+            }
+            body.sidebar-collapsed .sidebar a.nav-link-item i {
+                margin-right: 0;
+                font-size: 1.02rem;
+            }
+        }
+
         /* Main Layout */
         .main-content {
             margin-left: var(--cp-sidebar-w);
             padding: 22px 32px 36px;
             min-height: 100vh;
-            transition: margin-left 0.25s ease;
+            transition: margin-left 0.22s ease;
         }
 
         .header {
@@ -347,10 +579,11 @@
 
     <nav class="sidebar" id="mainSidebar" aria-label="Main Navigation">
         <div class="sidebar-brand">
-            <a href="{{ url_for('dashboard.dashboard') }}" class="p-0 m-0 bg-transparent shadow-none">
+            <a href="{{ url_for('dashboard.dashboard') }}" class="p-0 m-0 bg-transparent shadow-none" title="Lite cPanel Home">
                 <span class="sidebar-logo-wrap">
                     <img src="{{ url_for('static', filename='logo.png') }}" alt="Lite cPanel" style="width: 124px; height: auto; display: block;">
                 </span>
+                <span class="sidebar-logo-mini">LC</span>
             </a>
             <span class="sidebar-role-pill">
                 {% if session.get('role') == 'admin' %}
@@ -361,120 +594,202 @@
             </span>
         </div>
 
-        <div class="sidebar-section">Overview</div>
-        <a href="{{ url_for('dashboard.dashboard') }}" class="{{ 'active' if ep == 'dashboard.dashboard' else '' }}">
-            <i class="fas fa-th-large"></i> Dashboard
-        </a>
-        <a href="{{ url_for('dashboard.traffic_monitor') }}" class="{{ 'active' if ep in ('dashboard.traffic_monitor', 'dashboard.traffic_report') else '' }}">
-            <i class="fas fa-chart-line text-success"></i> Traffic Monitor
-        </a>
+        <button type="button" class="sidebar-rail-search-btn" onclick="expandSidebarAndSearch()" title="Search Menu (/)">
+            <i class="fas fa-search"></i>
+        </button>
 
-        <div class="sidebar-section">Web &amp; Domains</div>
-        <a href="{{ url_for('domains.domains') }}" class="{{ 'active' if ep.startswith('domains.') else '' }}">
-            <i class="fas fa-globe text-primary"></i> Domains
-        </a>
-        <a href="{{ url_for('dns.dns_manager') }}" class="{{ 'active' if ep.startswith('dns.') and active_tab_arg != 'nameservers' else '' }}">
-            <i class="fas fa-network-wired text-info"></i> DNS Manager
-        </a>
-        <a href="{{ url_for('php.php_manager') }}" class="{{ 'active' if ep.startswith('php.') else '' }}">
-            <i class="fab fa-php text-info"></i> Multi-PHP Manager
-        </a>
+        <div class="sidebar-search-wrap">
+            <i class="fas fa-search sidebar-search-icon"></i>
+            <input type="text" id="sidebarSearch" class="sidebar-search" placeholder="Search menu... (/)" autocomplete="off" oninput="filterSidebarMenu(this.value)">
+            <button type="button" id="sidebarSearchClear" class="sidebar-search-clear" onclick="clearSidebarSearch()" title="Clear search">
+                <i class="fas fa-times"></i>
+            </button>
+        </div>
 
-        <div class="sidebar-section">Apps &amp; Runtimes</div>
-        <a href="{{ url_for('nextjs.nextjs') }}" class="{{ 'active' if ep == 'nextjs.nextjs' else '' }}">
-            <i class="fab fa-react text-info"></i> Next.js Apps
-        </a>
-        <a href="{{ url_for('nextjs.process_manager') }}" class="{{ 'active' if ep == 'nextjs.process_manager' else '' }}">
-            <i class="fas fa-tasks text-warning"></i> Process Manager
-        </a>
-        <a href="{{ url_for('docker.docker_route') }}" class="{{ 'active' if ep.startswith('docker.') else '' }}">
-            <i class="fab fa-docker text-primary"></i> Docker
-        </a>
-        <a href="{{ url_for('wordpress.wordpress') }}" class="{{ 'active' if ep.startswith('wordpress.') else '' }}">
-            <i class="fab fa-wordpress text-info"></i> WordPress
-        </a>
-        <a href="{{ url_for('cicd.cicd_route') }}" class="{{ 'active' if ep.startswith('cicd.') else '' }}">
-            <i class="fab fa-git-alt text-danger"></i> Git CI/CD
-        </a>
+        <div class="sidebar-controls">
+            <button type="button" class="sidebar-ctrl-btn" onclick="setAllNavGroups(true)" title="Expand all menu groups">
+                <i class="fas fa-chevron-down me-1"></i>Expand All
+            </button>
+            <button type="button" class="sidebar-ctrl-btn" onclick="setAllNavGroups(false)" title="Collapse all menu groups">
+                <i class="fas fa-chevron-right me-1"></i>Collapse All
+            </button>
+        </div>
 
-        <div class="sidebar-section">Databases</div>
-        <a href="{{ url_for('databases.databases') }}" class="{{ 'active' if ep == 'databases.databases' else '' }}">
-            <i class="fas fa-database text-primary"></i> Databases
-        </a>
-        <a href="{{ url_for('databases.databases_live') }}" class="{{ 'active' if ep == 'databases.databases_live' else '' }}">
-            <i class="fas fa-bolt text-warning"></i> MySQL Live Queries
-        </a>
-        <a href="{{ url_for('databases.databases_slow_logs') }}" class="{{ 'active' if ep == 'databases.databases_slow_logs' else '' }}">
-            <i class="fas fa-stopwatch text-info"></i> MySQL Slow Logs
-        </a>
-        <a href="{{ url_for('databases.mongodb_route') }}" class="{{ 'active' if ep == 'databases.mongodb_route' else '' }}">
-            <i class="fas fa-leaf text-success"></i> MongoDB
-        </a>
+        {% set grp_overview_active = ep in ('dashboard.dashboard', 'dashboard.traffic_monitor', 'dashboard.traffic_report') %}
+        <div class="nav-group open {% if grp_overview_active %}has-active{% endif %}" data-group="overview">
+            <button type="button" class="nav-group-toggle" onclick="toggleNavGroup(this)">
+                <span class="nav-group-label"><span class="nav-group-active-dot"></span>Overview</span>
+                <span class="nav-group-meta"><span class="nav-group-count">2</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
+            </button>
+            <div class="nav-group-items">
+                <a href="{{ url_for('dashboard.dashboard') }}" class="nav-link-item {{ 'active' if ep == 'dashboard.dashboard' else '' }}" title="Dashboard" data-label="dashboard home overview">
+                    <i class="fas fa-th-large"></i> <span class="nav-text">Dashboard</span>
+                </a>
+                <a href="{{ url_for('dashboard.traffic_monitor') }}" class="nav-link-item {{ 'active' if ep in ('dashboard.traffic_monitor', 'dashboard.traffic_report') else '' }}" title="Traffic Monitor" data-label="traffic monitor analytics goaccess">
+                    <i class="fas fa-chart-line text-success"></i> <span class="nav-text">Traffic Monitor</span>
+                </a>
+            </div>
+        </div>
 
-        <div class="sidebar-section">Files &amp; Automation</div>
-        <a href="{{ url_for('filemanager.filemanager_route') }}" class="{{ 'active' if ep == 'filemanager.filemanager_route' else '' }}">
-            <i class="fas fa-folder-tree text-warning"></i> File Manager
-        </a>
-        <a href="{{ url_for('filemanager.ftp') }}" class="{{ 'active' if ep == 'filemanager.ftp' else '' }}">
-            <i class="fas fa-folder-open text-info"></i> FTP Accounts
-        </a>
-        <a href="{{ url_for('system.cron') }}" class="{{ 'active' if ep == 'system.cron' else '' }}">
-            <i class="fas fa-clock text-secondary"></i> Cron Jobs
-        </a>
+        {% set grp_web_active = ep.startswith('domains.') or (ep.startswith('dns.') and active_tab_arg != 'nameservers') or ep.startswith('php.') %}
+        <div class="nav-group {% if grp_web_active %}open has-active{% endif %}" data-group="web">
+            <button type="button" class="nav-group-toggle" onclick="toggleNavGroup(this)">
+                <span class="nav-group-label"><span class="nav-group-active-dot"></span>Web &amp; Domains</span>
+                <span class="nav-group-meta"><span class="nav-group-count">3</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
+            </button>
+            <div class="nav-group-items">
+                <a href="{{ url_for('domains.domains') }}" class="nav-link-item {{ 'active' if ep.startswith('domains.') else '' }}" title="Domains" data-label="domains ssl vhost virtual host">
+                    <i class="fas fa-globe text-primary"></i> <span class="nav-text">Domains</span>
+                </a>
+                <a href="{{ url_for('dns.dns_manager') }}" class="nav-link-item {{ 'active' if ep.startswith('dns.') and active_tab_arg != 'nameservers' else '' }}" title="DNS Manager" data-label="dns manager zones records bind9">
+                    <i class="fas fa-network-wired text-info"></i> <span class="nav-text">DNS Manager</span>
+                </a>
+                <a href="{{ url_for('php.php_manager') }}" class="nav-link-item {{ 'active' if ep.startswith('php.') else '' }}" title="Multi-PHP Manager" data-label="multi php manager fpm ini slow log extensions">
+                    <i class="fab fa-php text-info"></i> <span class="nav-text">Multi-PHP Manager</span>
+                </a>
+            </div>
+        </div>
+
+        {% set grp_apps_active = ep in ('nextjs.nextjs', 'nextjs.process_manager') or ep.startswith('docker.') or ep.startswith('wordpress.') or ep.startswith('cicd.') %}
+        <div class="nav-group {% if grp_apps_active %}open has-active{% endif %}" data-group="apps">
+            <button type="button" class="nav-group-toggle" onclick="toggleNavGroup(this)">
+                <span class="nav-group-label"><span class="nav-group-active-dot"></span>Apps &amp; Runtimes</span>
+                <span class="nav-group-meta"><span class="nav-group-count">5</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
+            </button>
+            <div class="nav-group-items">
+                <a href="{{ url_for('nextjs.nextjs') }}" class="nav-link-item {{ 'active' if ep == 'nextjs.nextjs' else '' }}" title="Next.js Apps" data-label="nextjs next.js node apps">
+                    <i class="fab fa-react text-info"></i> <span class="nav-text">Next.js Apps</span>
+                </a>
+                <a href="{{ url_for('nextjs.process_manager') }}" class="nav-link-item {{ 'active' if ep == 'nextjs.process_manager' else '' }}" title="Process Manager" data-label="process manager pm2 node">
+                    <i class="fas fa-tasks text-warning"></i> <span class="nav-text">Process Manager</span>
+                </a>
+                <a href="{{ url_for('docker.docker_route') }}" class="nav-link-item {{ 'active' if ep.startswith('docker.') else '' }}" title="Docker" data-label="docker containers compose">
+                    <i class="fab fa-docker text-primary"></i> <span class="nav-text">Docker</span>
+                </a>
+                <a href="{{ url_for('wordpress.wordpress') }}" class="nav-link-item {{ 'active' if ep.startswith('wordpress.') else '' }}" title="WordPress" data-label="wordpress wp install">
+                    <i class="fab fa-wordpress text-info"></i> <span class="nav-text">WordPress</span>
+                </a>
+                <a href="{{ url_for('cicd.cicd_route') }}" class="nav-link-item {{ 'active' if ep.startswith('cicd.') else '' }}" title="Git CI/CD" data-label="git cicd ci/cd deploy webhook">
+                    <i class="fab fa-git-alt text-danger"></i> <span class="nav-text">Git CI/CD</span>
+                </a>
+            </div>
+        </div>
+
+        {% set grp_db_active = ep in ('databases.databases', 'databases.databases_live', 'databases.databases_slow_logs', 'databases.mongodb_route') %}
+        <div class="nav-group {% if grp_db_active %}open has-active{% endif %}" data-group="databases">
+            <button type="button" class="nav-group-toggle" onclick="toggleNavGroup(this)">
+                <span class="nav-group-label"><span class="nav-group-active-dot"></span>Databases</span>
+                <span class="nav-group-meta"><span class="nav-group-count">4</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
+            </button>
+            <div class="nav-group-items">
+                <a href="{{ url_for('databases.databases') }}" class="nav-link-item {{ 'active' if ep == 'databases.databases' else '' }}" title="Databases" data-label="databases mysql mariadb phpmyadmin">
+                    <i class="fas fa-database text-primary"></i> <span class="nav-text">Databases</span>
+                </a>
+                <a href="{{ url_for('databases.databases_live') }}" class="nav-link-item {{ 'active' if ep == 'databases.databases_live' else '' }}" title="MySQL Live Queries" data-label="mysql live queries connections processlist">
+                    <i class="fas fa-bolt text-warning"></i> <span class="nav-text">MySQL Live Queries</span>
+                </a>
+                <a href="{{ url_for('databases.databases_slow_logs') }}" class="nav-link-item {{ 'active' if ep == 'databases.databases_slow_logs' else '' }}" title="MySQL Slow Logs" data-label="mysql slow logs queries">
+                    <i class="fas fa-stopwatch text-info"></i> <span class="nav-text">MySQL Slow Logs</span>
+                </a>
+                <a href="{{ url_for('databases.mongodb_route') }}" class="nav-link-item {{ 'active' if ep == 'databases.mongodb_route' else '' }}" title="MongoDB" data-label="mongodb mongo nosql">
+                    <i class="fas fa-leaf text-success"></i> <span class="nav-text">MongoDB</span>
+                </a>
+            </div>
+        </div>
+
+        {% set grp_files_active = ep in ('filemanager.filemanager_route', 'filemanager.ftp', 'system.cron') %}
+        <div class="nav-group {% if grp_files_active %}open has-active{% endif %}" data-group="files">
+            <button type="button" class="nav-group-toggle" onclick="toggleNavGroup(this)">
+                <span class="nav-group-label"><span class="nav-group-active-dot"></span>Files &amp; Automation</span>
+                <span class="nav-group-meta"><span class="nav-group-count">3</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
+            </button>
+            <div class="nav-group-items">
+                <a href="{{ url_for('filemanager.filemanager_route') }}" class="nav-link-item {{ 'active' if ep == 'filemanager.filemanager_route' else '' }}" title="File Manager" data-label="file manager upload edit files">
+                    <i class="fas fa-folder-tree text-warning"></i> <span class="nav-text">File Manager</span>
+                </a>
+                <a href="{{ url_for('filemanager.ftp') }}" class="nav-link-item {{ 'active' if ep == 'filemanager.ftp' else '' }}" title="FTP Accounts" data-label="ftp sftp accounts pureftpd">
+                    <i class="fas fa-folder-open text-info"></i> <span class="nav-text">FTP Accounts</span>
+                </a>
+                <a href="{{ url_for('system.cron') }}" class="nav-link-item {{ 'active' if ep == 'system.cron' else '' }}" title="Cron Jobs" data-label="cron jobs schedule autossl">
+                    <i class="fas fa-clock text-secondary"></i> <span class="nav-text">Cron Jobs</span>
+                </a>
+            </div>
+        </div>
 
         {% if session.get('role') == 'admin' %}
-        <div class="sidebar-section">Server Admin</div>
-        <a href="{{ url_for('admin.admin_users') }}" class="{{ 'active' if ep == 'admin.admin_users' else '' }}">
-            <i class="fas fa-users text-primary"></i> Manage Users
-        </a>
-        <a href="{{ url_for('admin.admin_plans') }}" class="{{ 'active' if ep == 'admin.admin_plans' else '' }}">
-            <i class="fas fa-list-alt text-warning"></i> Hosting Plans
-        </a>
-        <a href="{{ url_for('admin.admin_isolation') }}" class="{{ 'active' if ep == 'admin.admin_isolation' else '' }}">
-            <i class="fas fa-user-lock text-success"></i> User Isolation
-        </a>
-        <a href="{{ url_for('admin.admin_security') }}" class="{{ 'active' if ep == 'admin.admin_security' else '' }}">
-            <i class="fas fa-user-shield text-danger"></i> Login Security
-        </a>
-        <a href="{{ url_for('dns.dns_manager', tab='nameservers') }}" class="{{ 'active' if ep.startswith('dns.') and active_tab_arg == 'nameservers' else '' }}">
-            <i class="fas fa-sitemap text-info"></i> Nameservers (NS)
-        </a>
-        <a href="{{ url_for('system.backups') }}" class="{{ 'active' if ep == 'system.backups' else '' }}">
-            <i class="fas fa-cloud-upload-alt"></i> Backups
-        </a>
-        <a href="{{ url_for('migration.admin_migration') }}" class="{{ 'active' if ep.startswith('migration.') else '' }}">
-            <i class="fas fa-exchange-alt text-info"></i> Server Migration
-        </a>
-        <a href="{{ url_for('system.firewall') }}" class="{{ 'active' if ep == 'system.firewall' else '' }}">
-            <i class="fas fa-shield-alt"></i> Firewall
-        </a>
-        <a href="{{ url_for('system.modsecurity') }}" class="{{ 'active' if ep == 'system.modsecurity' else '' }}">
-            <i class="fas fa-user-shield"></i> ModSecurity
-        </a>
-        <a href="{{ url_for('system.server_updates') }}" class="{{ 'active' if ep.startswith('system.server_updates') else '' }}">
-            <i class="fas fa-box-open text-warning"></i> OS Updates
-        </a>
-        <a href="{{ url_for('system.terminal') }}" class="{{ 'active' if ep == 'system.terminal' else '' }}">
-            <i class="fas fa-terminal"></i> Terminal
-        </a>
-        <a href="{{ url_for('system.settings') }}" class="{{ 'active' if ep == 'system.settings' else '' }}">
-            <i class="fas fa-cogs"></i> Settings
-        </a>
+        {% set grp_admin_active = ep in ('admin.admin_users', 'admin.admin_plans', 'admin.admin_isolation', 'admin.admin_security', 'system.backups', 'system.firewall', 'system.modsecurity', 'system.terminal', 'system.settings') or ep.startswith('system.server_updates') or ep.startswith('migration.') or (ep.startswith('dns.') and active_tab_arg == 'nameservers') %}
+        <div class="nav-group {% if grp_admin_active %}open has-active{% endif %}" data-group="admin">
+            <button type="button" class="nav-group-toggle" onclick="toggleNavGroup(this)">
+                <span class="nav-group-label"><span class="nav-group-active-dot"></span>Server Admin</span>
+                <span class="nav-group-meta"><span class="nav-group-count">12</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
+            </button>
+            <div class="nav-group-items">
+                <a href="{{ url_for('admin.admin_users') }}" class="nav-link-item {{ 'active' if ep == 'admin.admin_users' else '' }}" title="Manage Users" data-label="manage users accounts">
+                    <i class="fas fa-users text-primary"></i> <span class="nav-text">Manage Users</span>
+                </a>
+                <a href="{{ url_for('admin.admin_plans') }}" class="nav-link-item {{ 'active' if ep == 'admin.admin_plans' else '' }}" title="Hosting Plans" data-label="hosting plans packages quotas">
+                    <i class="fas fa-list-alt text-warning"></i> <span class="nav-text">Hosting Plans</span>
+                </a>
+                <a href="{{ url_for('admin.admin_isolation') }}" class="nav-link-item {{ 'active' if ep == 'admin.admin_isolation' else '' }}" title="User Isolation" data-label="user isolation kernel hardening apparmor cgroups php-fpm">
+                    <i class="fas fa-user-lock text-success"></i> <span class="nav-text">User Isolation</span>
+                </a>
+                <a href="{{ url_for('admin.admin_security') }}" class="nav-link-item {{ 'active' if ep == 'admin.admin_security' else '' }}" title="Login Security" data-label="login security audit brute force ban allowlist fail2ban">
+                    <i class="fas fa-user-shield text-danger"></i> <span class="nav-text">Login Security</span>
+                </a>
+                <a href="{{ url_for('dns.dns_manager', tab='nameservers') }}" class="nav-link-item {{ 'active' if ep.startswith('dns.') and active_tab_arg == 'nameservers' else '' }}" title="Nameservers (NS)" data-label="nameservers ns glue dns">
+                    <i class="fas fa-sitemap text-info"></i> <span class="nav-text">Nameservers (NS)</span>
+                </a>
+                <a href="{{ url_for('system.backups') }}" class="nav-link-item {{ 'active' if ep == 'system.backups' else '' }}" title="Backups" data-label="backups restore s3 ftp sftp">
+                    <i class="fas fa-cloud-upload-alt"></i> <span class="nav-text">Backups</span>
+                </a>
+                <a href="{{ url_for('migration.admin_migration') }}" class="nav-link-item {{ 'active' if ep.startswith('migration.') else '' }}" title="Server Migration" data-label="server migration transfer ssh bundle">
+                    <i class="fas fa-exchange-alt text-info"></i> <span class="nav-text">Server Migration</span>
+                </a>
+                <a href="{{ url_for('system.firewall') }}" class="nav-link-item {{ 'active' if ep == 'system.firewall' else '' }}" title="Firewall" data-label="firewall csf iptables ports">
+                    <i class="fas fa-shield-alt"></i> <span class="nav-text">Firewall</span>
+                </a>
+                <a href="{{ url_for('system.modsecurity') }}" class="nav-link-item {{ 'active' if ep == 'system.modsecurity' else '' }}" title="ModSecurity" data-label="modsecurity waf owasp">
+                    <i class="fas fa-user-shield"></i> <span class="nav-text">ModSecurity</span>
+                </a>
+                <a href="{{ url_for('system.server_updates') }}" class="nav-link-item {{ 'active' if ep.startswith('system.server_updates') else '' }}" title="OS Updates" data-label="os updates apt upgrade reboot">
+                    <i class="fas fa-box-open text-warning"></i> <span class="nav-text">OS Updates</span>
+                </a>
+                <a href="{{ url_for('system.terminal') }}" class="nav-link-item {{ 'active' if ep == 'system.terminal' else '' }}" title="Terminal" data-label="terminal ssh console shell">
+                    <i class="fas fa-terminal"></i> <span class="nav-text">Terminal</span>
+                </a>
+                <a href="{{ url_for('system.settings') }}" class="nav-link-item {{ 'active' if ep == 'system.settings' else '' }}" title="Settings" data-label="settings config updater hostname ssl logs">
+                    <i class="fas fa-cogs"></i> <span class="nav-text">Settings</span>
+                </a>
+            </div>
+        </div>
         {% endif %}
 
-        <div class="sidebar-section">Account</div>
-        <a href="{{ url_for('auth.account_password') }}" class="{{ 'active' if ep == 'auth.account_password' else '' }}">
-            <i class="fas fa-key text-warning"></i> Change Password
-        </a>
-        <a href="{{ url_for('auth.logout') }}">
-            <i class="fas fa-sign-out-alt text-danger"></i> Logout
-        </a>
+        {% set grp_acct_active = ep == 'auth.account_password' %}
+        <div class="nav-group open {% if grp_acct_active %}has-active{% endif %}" data-group="account">
+            <button type="button" class="nav-group-toggle" onclick="toggleNavGroup(this)">
+                <span class="nav-group-label"><span class="nav-group-active-dot"></span>Account</span>
+                <span class="nav-group-meta"><span class="nav-group-count">2</span><i class="fas fa-chevron-right nav-group-chevron"></i></span>
+            </button>
+            <div class="nav-group-items">
+                <a href="{{ url_for('auth.account_password') }}" class="nav-link-item {{ 'active' if ep == 'auth.account_password' else '' }}" title="Change Password" data-label="change password account">
+                    <i class="fas fa-key text-warning"></i> <span class="nav-text">Change Password</span>
+                </a>
+                <a href="{{ url_for('auth.logout') }}" class="nav-link-item" title="Logout" data-label="logout sign out">
+                    <i class="fas fa-sign-out-alt text-danger"></i> <span class="nav-text">Logout</span>
+                </a>
+            </div>
+        </div>
+
+        <div id="sidebarSearchEmpty" class="sidebar-search-empty">
+            <i class="fas fa-search mb-1 d-block opacity-50"></i>
+            No matching menu items
+        </div>
     </nav>
 
     <div class="main-content">
         <div class="header">
             <div class="d-flex align-items-center gap-3">
-                <button type="button" class="btn btn-sm btn-outline-secondary d-lg-none" onclick="toggleMobileSidebar()" aria-label="Toggle Menu">
+                <button type="button" class="btn btn-sm btn-outline-secondary" onclick="toggleSidebar()" id="sidebarToggleBtn" aria-label="Toggle Menu" title="Toggle Sidebar Menu">
                     <i class="fas fa-bars"></i>
                 </button>
                 <h4 class="m-0">{% block header_title %}Dashboard{% endblock %}</h4>
@@ -703,6 +1018,9 @@
         });
     }
 
+    const SIDEBAR_GROUPS_KEY = 'litecpanel.navOpenGroups';
+    const SIDEBAR_COLLAPSED_KEY = 'litecpanel.sidebarCollapsed';
+
     function toggleMobileSidebar(forceState) {
         const sb = document.getElementById('mainSidebar');
         const bd = document.getElementById('sidebarBackdrop');
@@ -711,6 +1029,137 @@
         sb.classList.toggle('open', open);
         bd.classList.toggle('show', open);
     }
+
+    function toggleSidebar() {
+        if (window.innerWidth < 992) {
+            toggleMobileSidebar();
+            return;
+        }
+        const collapsed = document.body.classList.toggle('sidebar-collapsed');
+        try {
+            localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? '1' : '0');
+        } catch (e) { }
+    }
+
+    function expandSidebarAndSearch() {
+        if (window.innerWidth >= 992) {
+            document.body.classList.remove('sidebar-collapsed');
+            try { localStorage.setItem(SIDEBAR_COLLAPSED_KEY, '0'); } catch (e) { }
+        } else {
+            toggleMobileSidebar(true);
+        }
+        setTimeout(() => {
+            const inp = document.getElementById('sidebarSearch');
+            if (inp) inp.focus();
+        }, 80);
+    }
+
+    function saveOpenNavGroups() {
+        try {
+            const openIds = Array.from(document.querySelectorAll('#mainSidebar .nav-group.open'))
+                .map(el => el.dataset.group)
+                .filter(Boolean);
+            localStorage.setItem(SIDEBAR_GROUPS_KEY, JSON.stringify(openIds));
+        } catch (e) { }
+    }
+
+    function restoreOpenNavGroups() {
+        try {
+            const raw = localStorage.getItem(SIDEBAR_GROUPS_KEY);
+            if (!raw) return;
+            const openSet = new Set(JSON.parse(raw));
+            document.querySelectorAll('#mainSidebar .nav-group').forEach(grp => {
+                // Keep active group open regardless of saved preference
+                if (grp.classList.contains('has-active') || openSet.has(grp.dataset.group)) {
+                    grp.classList.add('open');
+                } else {
+                    grp.classList.remove('open');
+                }
+            });
+        } catch (e) { }
+    }
+
+    function toggleNavGroup(btn) {
+        const grp = btn.closest('.nav-group');
+        if (!grp) return;
+        grp.classList.toggle('open');
+        const q = (document.getElementById('sidebarSearch')?.value || '').trim();
+        if (!q) saveOpenNavGroups();
+    }
+
+    function setAllNavGroups(open) {
+        document.querySelectorAll('#mainSidebar .nav-group').forEach(grp => {
+            grp.classList.toggle('open', !!open);
+        });
+        saveOpenNavGroups();
+    }
+
+    function clearSidebarSearch() {
+        const inp = document.getElementById('sidebarSearch');
+        if (!inp) return;
+        inp.value = '';
+        filterSidebarMenu('');
+        inp.focus();
+    }
+
+    function filterSidebarMenu(rawQuery) {
+        const q = String(rawQuery || '').trim().toLowerCase();
+        const clearBtn = document.getElementById('sidebarSearchClear');
+        const emptyEl = document.getElementById('sidebarSearchEmpty');
+        if (clearBtn) clearBtn.style.display = q ? 'inline-block' : 'none';
+
+        let totalMatches = 0;
+        document.querySelectorAll('#mainSidebar .nav-group').forEach(grp => {
+            const grpLabel = (grp.querySelector('.nav-group-label')?.textContent || '').trim().toLowerCase();
+            const links = grp.querySelectorAll('.nav-link-item');
+            let groupMatches = 0;
+
+            links.forEach(link => {
+                const hay = (
+                    (link.textContent || '') + ' ' +
+                    (link.dataset.label || '') + ' ' +
+                    grpLabel
+                ).toLowerCase();
+                const hit = !q || hay.includes(q);
+                link.style.display = hit ? '' : 'none';
+                if (hit) groupMatches++;
+            });
+
+            if (q) {
+                grp.style.display = groupMatches > 0 ? '' : 'none';
+                if (groupMatches > 0) grp.classList.add('open');
+            } else {
+                grp.style.display = '';
+            }
+            totalMatches += groupMatches;
+        });
+
+        if (!q) restoreOpenNavGroups();
+        if (emptyEl) emptyEl.style.display = (q && totalMatches === 0) ? 'block' : 'none';
+    }
+
+    // Restore sidebar collapsed & open-group preferences immediately
+    (function initSidebarState() {
+        try {
+            if (window.innerWidth >= 992 && localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1') {
+                document.body.classList.add('sidebar-collapsed');
+            }
+        } catch (e) { }
+        restoreOpenNavGroups();
+
+        // Keyboard shortcut: '/' focuses menu search, 'Escape' clears it
+        document.addEventListener('keydown', function (e) {
+            const tag = (e.target && e.target.tagName || '').toLowerCase();
+            const inInput = tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable);
+            if (e.key === '/' && !inInput && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                e.preventDefault();
+                expandSidebarAndSearch();
+            } else if (e.key === 'Escape' && e.target && e.target.id === 'sidebarSearch') {
+                clearSidebarSearch();
+                e.target.blur();
+            }
+        });
+    })();
     </script>
     {% block extra_scripts %}{% endblock %}
 </body>
