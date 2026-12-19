@@ -156,8 +156,17 @@
                                         <label class="form-check-label fw-bold" for="local_enabled">Enable Local Backups (<code>/backup</code>)</label>
                                     </div>
                                 </div>
-                                <label class="form-label small fw-semibold mb-1" for="retention_days">Local Retention (Days)</label>
-                                <input type="number" class="form-control form-control-sm" id="retention_days" name="retention_days" value="{{ settings.retention_days }}" min="1" style="max-width: 180px;">
+                                <div class="row g-3">
+                                    <div class="col-sm-6">
+                                        <label class="form-label small fw-semibold mb-1" for="retention_days">Local Retention (Days)</label>
+                                        <input type="number" class="form-control form-control-sm" id="retention_days" name="retention_days" value="{{ settings.retention_days }}" min="1">
+                                    </div>
+                                    <div class="col-sm-6">
+                                        <label class="form-label small fw-semibold mb-1" for="user_backup_keep_latest">Self-Service Keep Latest</label>
+                                        <input type="number" class="form-control form-control-sm" id="user_backup_keep_latest" name="user_backup_keep_latest" value="{{ settings.user_backup_keep_latest|default(1) }}" min="1" max="10">
+                                        <small class="text-muted d-block mt-1" style="font-size: 0.72rem;">1 = auto-clear previous user backup on new manual backup.</small>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                     </div>

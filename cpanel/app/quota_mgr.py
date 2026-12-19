@@ -73,10 +73,25 @@ def get_home_mount_info():
     prjquota_active = any(o in ("prjquota", "pquota") for o in options)
     has_setquota = bool(shutil.which("setquota"))
     has_xfs_quota = bool(shutil.which("xfs_quota"))
-    enforced = (
-        (fs_type.startswith("ext") and usrquota_active and has_setquota)
-        or (fs_type == "xfs" and (usrquota_active or prjquota_active) and has_xfs_quota)
-    )
+    enforced = False
+    if fs_type.startswith("ext") and usrquota_active and has_setquota:
+        if shutil.which("quotaon") and os.geteuid() == 0:
+            try:
+                p = subprocess.run(
+                    ["quotaon", "-pu", mount_point],
+                    capture_output=True,
+                    text=True,
+                    stdin=subprocess.DEVNULL,
+                    timeout=5,
+                )
+                out = (p.stdout or p.stderr or "").lower()
+                enforced = ("is on" in out) or (p.returncode == 0 and "is off" not in out)
+            except Exception:
+                enforced = False
+        else:
+            enforced = True
+    elif fs_type == "xfs" and (usrquota_active or prjquota_active) and has_xfs_quota:
+        enforced = True
 
     if fs_type == "xfs":
         enable_hint = f"Add `uquota,pquota` to mount options for `{mount_point}` in `/etc/fstab` and reboot (or remount)."
@@ -515,8 +530,29 @@ def enable_kernel_quotas():
         else:
             steps.append(f"Initialized quota DB on {mp}")
 
+        if shutil.which("modprobe"):
+            subprocess.run(["modprobe", "quota_v2"], capture_output=True, stdin=subprocess.DEVNULL, timeout=10)
+
         qo = subprocess.run(["quotaon", "-v", mp], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
         qo_out = (qo.stdout or qo.stderr or "").strip()
+        if qo.returncode != 0 and "not supported" in qo_out.lower():
+            # Ubuntu cloud kernels ship quota_v2 inside linux-modules-extra-$(uname -r)
+            kver = os.uname().release
+            env = os.environ.copy()
+            env["DEBIAN_FRONTEND"] = "noninteractive"
+            inst_mod = subprocess.run(
+                ["apt-get", "install", "-y", f"linux-modules-extra-{kver}"],
+                capture_output=True,
+                text=True,
+                stdin=subprocess.DEVNULL,
+                env=env,
+                timeout=300,
+            )
+            if inst_mod.returncode == 0:
+                steps.append(f"Installed linux-modules-extra-{kver}")
+                subprocess.run(["modprobe", "quota_v2"], capture_output=True, stdin=subprocess.DEVNULL, timeout=10)
+                qo = subprocess.run(["quotaon", "-v", mp], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+                qo_out = (qo.stdout or qo.stderr or "").strip()
         if qo.returncode != 0 and "already" not in qo_out.lower() and "busy" not in qo_out.lower():
             return (
                 False,

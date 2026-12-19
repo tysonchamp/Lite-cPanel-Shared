@@ -2,9 +2,15 @@
 
 ## 20.12.2026 (Suspend/Maintenance, DB Maintenance & Slow Digest, Web Rules, Uptime/SSL, Quotas & Polish)
 
+- **Per-User Self-Service Backups (`user_backup_mgr.py`, `run_user_backups.py`, `routes_system.py`, `user_backups.html`, `base.html`)**:
+  - Added `/my-backups` (sidebar: **Files & Automation → My Backups** for shared accounts; admins can inspect/manage any account via `?user=<username>`).
+  - Lets shared users trigger on-demand backups of `/home/<user>/public_html` and/or selected owned MySQL databases (gzipped `.sql.gz`), download/delete their own snapshots (plus read-only download/restore of matching system backups), and restore from self-service, owned system, or uploaded archives with optional pre-restore safety snapshots and strict RBAC/path-traversal protection.
+  - Scheduling and retention are now admin-only (removed **Schedule & Settings** tab and blocked `save_settings` POST for shared accounts); added **Self-Service Keep Latest** (`user_backup_keep_latest`, default `1`) under Admin **Backup Settings** so creating a new manual backup automatically clears the previous self-service backup once it succeeds, plus enforces admin `retention_days`.
+
 - **Account Suspend / Unsuspend & Per-Domain Maintenance Mode (`hosting_mgr.py`, `webrules_mgr.py`, `routes_admin.py`, `routes_auth.py`, `routes_domains.py`, `cpanel.py`, `admin_users.html`, `domains.html`, `domain_rules.html`)**:
   - Added non-destructive `set_user_suspended()` (`users.suspended` / `suspend_reason`), blocking panel & FTP logins and kicking active sessions while preserving all files/DBs, plus one-click **Suspend / Unsuspend** controls on `/admin/users`.
   - Added `503` **Account Suspended** & **Per-Domain Maintenance Mode** pages (`tab=maintenance` on `/domains/rules` + shortcut button on `/domains`) that exempt `/.well-known/acme-challenge/` so Let's Encrypt AutoSSL renewals keep working.
+  - Fixed Apache `403 Forbidden` on the `503` maintenance/suspension `ErrorDocument` (`webrules_mgr.py`): moved public HTML status pages to `/var/www/lite-cpanel-status` (`0755` dir / `0644` file), added `<Directory ...> Require all granted </Directory>`, `ProxyPass /__lite_status.html !`, and `Retry-After` header, and synced both `Apache` and `Apache SSL` (`-le-ssl.conf`) vhosts with rollback.
 - **Database Auto-Maintenance & Slow Query Digest (`db_maintenance_mgr.py`, `run_db_maintenance.py`, `routes_databases.py`, `databases_maintenance.html`, `base.html`)**:
   - Added admin-only `/databases/maintenance` with 3 tabs (**Slow Query Digest**, **Optimize & Repair Tables**, **Auto-Maintenance Schedule**), normalizing SQL literals into fingerprints to rank top repeated slow queries and running scheduled/manual `OPTIMIZE`/`ANALYZE`/`REPAIR TABLE` via cron.
 
@@ -18,6 +24,7 @@
   - Added `/admin/quotas` detecting `/home` filesystem mount options (`usrquota`/`prjquota` on ext4/XFS), applying kernel limits via `setquota` / `xfs_quota` when active (with advisory tracking + `/etc/fstab` setup guidance otherwise), tracking per-user disk and inode usage, and surfacing **Inodes** and **Quota** directly in the Dashboard **Disk Usage by User** table.
   - Added safe one-click **Setup Kernel Quotas** on `/admin/quotas` (`enable_kernel_quotas()`, `_update_fstab_quota_options()`, `apply_all_saved_quotas()`) to install `quota`/`xfsprogs`, back up `/etc/fstab` with `findmnt --verify` rollback, remount, run `quotacheck`/`quotaon`, and sync saved user limits.
   - Added default-unlimited (`0 = No Limit`) **Disk & Inode Quota** fields (`disk_soft_mb`, `disk_hard_mb`, `inode_soft`, `inode_hard`) to **Hosting Plans** (`hosting_mgr.py`, `routes_admin.py`, `admin_plans.html`) that automatically apply when creating/updating users or editing plans.
+  - Fixed spacing/overlap in the **Per-User Disk & Inode Quotas** table (`admin_quotas.html`), verified live `ext4` quota state via `quotaon -pu <mount>` in `get_home_mount_info()`, and added automatic `modprobe quota_v2` / `linux-modules-extra-$(uname -r)` handling inside `enable_kernel_quotas()` (`quota_mgr.py`).
 
 - **Scheduled Security Auto-Updates & Notifications (`os_updates_mgr.py`, `run_os_autoupdate.py`, `routes_system.py`, `server_updates.html`)**:
   - Added unattended scheduled security/kernel APT auto-update configuration synced to root crontab (`# Lite-cPanel OS Security Auto-Update`), optional maintenance-window auto-reboot (`reboot_window_hour`), and Telegram Bot API + SMTP email summaries (with **Send Test Notification** button and secret preservation).
