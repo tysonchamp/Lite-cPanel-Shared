@@ -1,11 +1,30 @@
 # Updates:
 
+## 19.12.2026 (OS Updates Dashboard Card & Live APT Package Manager)
+
+- **Admin Dashboard Resource Overview Tiles (`routes_dashboard.py`, `dashboard.html`)**:
+  - Added clickable **Overview & Quick Links** KPI tiles on the Root Panel Dashboard showing live counts for **Accounts**, **Domains**, **Next.js Apps**, **Docker Apps**, **MySQL DBs**, **MongoDB**, and **FTP Accounts**, each linking directly to its management page (`/admin/users`, `/domains`, `/nextjs`, `/docker`, `/databases`, `/mongodb`, `/ftp`).
+
+- **OS Updates (APT) Dashboard Card & Dedicated Live Updater (`os_updates_mgr.py`, `routes_system.py`, `routes_dashboard.py`, `server_updates.html`, `dashboard.html`, `base.html`)**:
+  - Added an **OS Updates (APT)** status card to the Admin System Dashboard showing total available updates, security patch count, reboot-required badge, OS name, last-checked timestamp, an on-demand refresh button (`apt update`), and a direct link to `/server-updates`.
+  - Added a dedicated **OS & Package Updates** page (`/server-updates`, admin-only, linked from the Dashboard card and Server Admin sidebar) listing all upgradable APT packages with search, category filters (`Security`, `Kernel`, `Runtime`, `System`), per-package **Update**, **Security Only**, **Update Selected**, and **Upgrade All (`apt upgrade`)** actions.
+  - Streams `apt-get update` and `apt-get upgrade` / `--only-upgrade` non-interactively over NDJSON (`POST /server-updates/check`, `POST /server-updates/upgrade`) with a live animated progress bar and scrolling console log viewer (`NEEDRESTART_MODE=l`, `--force-confdef --force-confold`), concurrency locking, package-name validation, and automatic isolated PHP-FPM pool restarts when PHP packages are upgraded.
+  - Added a **Reboot Server** option (`POST /server-updates/reboot`, `trigger_server_reboot()`) in the OS Updates header and Reboot Required banner with a `REBOOT` confirmation modal, active-APT-lock safety guard, delayed detached reboot, and automatic post-reboot reconnect polling.
+
+- **Per-User `lite-php-fpm-<version>-<username>.service` Restart Controls (`isolation_mgr.py`, `routes_admin.py`, `admin_isolation.html`)**:
+  - Added `get_user_php_fpm_services()` and `restart_user_php_fpm_service()` in `isolation_mgr.py` and surfaced each isolated user's `lite-php-fpm-<ver>-<user>.service` unit(s) and live status on `/admin/isolation`.
+  - Added inline per-service restart icons, per-user **Restart FPM** buttons, and a bulk **Restart All Isolated PHP-FPM** action button.
+
 ## 18.12.2026 (Ubuntu 26 / Python 3.14 Compatibility, 4-Tab Backup UI & MySQL Live/Slow Pages)
 
 - **Ubuntu 24 (Python 3.12) & Ubuntu 26 (Python 3.14) Compatibility (`auth.py`, `migration_mgr.py`, `requirements.txt`, `scripts/install_cpanel.sh`)**:
   - Replaced removed PEP 594 stdlib modules (`spwd` and `crypt`) in `auth.py` with thread-safe `libcrypt` `crypt_r` verification (`ctypes` + `hmac.compare_digest`), direct `/etc/shadow` + `getent shadow` lookup, and optional `spwd`/`crypt` fallback on Python <= 3.12.
   - Updated `_safe_extract_tar()` in `migration_mgr.py` to pass `filter="fully_trusted"` when supported (Python 3.12+/3.14 PEP 706) after explicit member & link validation so migration symlinks and permissions behave identically across Ubuntu 24 and 26.
   - Relaxed strict equality pins on `gunicorn>=21.2.0` and `psutil>=5.9.6` in `cpanel/requirements.txt` for Python 3.14 binary wheel compatibility, added `python3-dev gcc` to `scripts/install_cpanel.sh`, and replaced the hardcoded `/usr/bin/python3.12` CSF `csf.pignore` entry with dynamic `python3` binary resolution.
+
+- **Isolated PHP-FPM Pool Reloads on PHP INI & Service Restarts (`isolation_mgr.py`, `php_mgr.py`, `settings_mgr.py`, `routes_dashboard.py`)**:
+  - Added `reload_all_user_php_fpm()` in `isolation_mgr.py` and wired it into `save_php_ini_settings()`, PHP extension installs, PHP package updates, raw `php.ini` saves in `settings_mgr.py`, and Dashboard `PHP X.X FPM` restarts (`routes_dashboard.py`) so `lite-php-fpm-<ver>-<user>.service` pools immediately reload updated `php.ini` directives and extensions.
+  - Updated `save_php_ini_settings()` to update all active matching directive occurrences in `php.ini` so trailing duplicates cannot mask saved values.
 
 - **Reworked 4-Tab Backup Management & Scope Controls (`backup_mgr.py`, `run_backup.py`, `routes_system.py`, `backups.html`)**:
   - Reorganized `/backups` into four dedicated top-level tabs: **Backup Settings** (general scope, schedule, local, FTP/FTPS/SFTP, and S3 configuration), **Local Backups**, **Remote FTP / SFTP**, and **S3 / Spaces**.

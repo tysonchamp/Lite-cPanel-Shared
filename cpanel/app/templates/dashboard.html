@@ -4,6 +4,54 @@
 
 {% block extra_head %}
 <style>
+    .overview-kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+        gap: 12px;
+    }
+    .overview-kpi-tile {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 14px;
+        padding: 14px 16px;
+        text-decoration: none;
+        color: inherit;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
+        transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+        height: 100%;
+    }
+    .overview-kpi-tile:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 10px 22px -12px rgba(37, 99, 235, 0.25);
+        border-color: #bfdbfe;
+        color: inherit;
+    }
+    .overview-kpi-icon {
+        width: 44px;
+        height: 44px;
+        border-radius: 12px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.05rem;
+        flex-shrink: 0;
+    }
+    .overview-kpi-value {
+        font-size: 1.45rem;
+        font-weight: 800;
+        line-height: 1.1;
+        color: #0f172a;
+        letter-spacing: -0.02em;
+    }
+    .overview-kpi-label {
+        font-size: 0.78rem;
+        font-weight: 500;
+        color: #64748b;
+        margin-top: 2px;
+    }
     .cp-hero {
         background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 58%, #2563eb 100%);
         border-radius: 16px;
@@ -493,6 +541,64 @@
     <a href="{{ url_for('system.settings') }}" class="admin-shortcut"><i class="fas fa-cogs text-secondary"></i> Settings</a>
 </div>
 
+{% if admin_overview and admin_overview.resource_counts %}
+{% set rc = admin_overview.resource_counts %}
+<div class="mb-4">
+    <div class="text-uppercase text-muted fw-bold mb-2" style="font-size: 0.72rem; letter-spacing: 0.06em;">Overview &amp; Quick Links</div>
+    <div class="overview-kpi-grid">
+        <a href="{{ url_for('admin.admin_users') }}" class="overview-kpi-tile" title="Manage User Accounts">
+            <span class="overview-kpi-icon bg-primary bg-opacity-10 text-primary"><i class="fas fa-users"></i></span>
+            <div>
+                <div class="overview-kpi-value">{{ rc.users }}</div>
+                <div class="overview-kpi-label">Accounts</div>
+            </div>
+        </a>
+        <a href="{{ url_for('domains.domains') }}" class="overview-kpi-tile" title="Manage Domains">
+            <span class="overview-kpi-icon bg-success bg-opacity-10 text-success"><i class="fas fa-globe"></i></span>
+            <div>
+                <div class="overview-kpi-value">{{ rc.domains }}</div>
+                <div class="overview-kpi-label">Domains</div>
+            </div>
+        </a>
+        <a href="{{ url_for('nextjs.nextjs') }}" class="overview-kpi-tile" title="Manage Next.js Apps">
+            <span class="overview-kpi-icon bg-info bg-opacity-10 text-info"><i class="fab fa-react"></i></span>
+            <div>
+                <div class="overview-kpi-value">{{ rc.nextjs_apps }}</div>
+                <div class="overview-kpi-label">Next.js Apps</div>
+            </div>
+        </a>
+        <a href="{{ url_for('docker.docker_route') }}" class="overview-kpi-tile" title="Manage Docker Apps">
+            <span class="overview-kpi-icon" style="background: rgba(14, 165, 233, 0.12); color: #0284c7;"><i class="fab fa-docker"></i></span>
+            <div>
+                <div class="overview-kpi-value">{{ rc.docker_apps }}</div>
+                <div class="overview-kpi-label">Docker Apps</div>
+            </div>
+        </a>
+        <a href="{{ url_for('databases.databases') }}" class="overview-kpi-tile" title="Manage MySQL Databases">
+            <span class="overview-kpi-icon bg-warning bg-opacity-10 text-warning"><i class="fas fa-database"></i></span>
+            <div>
+                <div class="overview-kpi-value">{{ rc.mysql_dbs }}</div>
+                <div class="overview-kpi-label">MySQL DBs</div>
+            </div>
+        </a>
+        <a href="{{ url_for('databases.mongodb_route') }}" class="overview-kpi-tile" title="Manage MongoDB Databases">
+            <span class="overview-kpi-icon" style="background: rgba(16, 185, 129, 0.12); color: #059669;"><i class="fas fa-leaf"></i></span>
+            <div>
+                <div class="overview-kpi-value">{{ rc.mongodb_dbs }}</div>
+                <div class="overview-kpi-label">MongoDB</div>
+            </div>
+        </a>
+        <a href="{{ url_for('filemanager.ftp') }}" class="overview-kpi-tile" title="Manage FTP Accounts">
+            <span class="overview-kpi-icon" style="background: rgba(139, 92, 246, 0.12); color: #7c3aed;"><i class="fas fa-folder-open"></i></span>
+            <div>
+                <div class="overview-kpi-value">{{ rc.ftp_accounts }}</div>
+                <div class="overview-kpi-label">FTP Accounts</div>
+            </div>
+        </a>
+    </div>
+</div>
+{% endif %}
+
 <div class="row g-4">
     <div class="col-md-4">
         <div class="stat-card">
@@ -527,9 +633,9 @@
 </div>
 
 {% if admin_overview %}
-<!-- Platform Health Row: cPanel Update, Backups, AutoSSL -->
+<!-- Platform Health Row: cPanel Update, OS Updates, Backups, AutoSSL -->
 <div class="row g-4 mt-1">
-    <div class="col-md-4">
+    <div class="col-md-6 col-xl-3">
         <div class="card h-100">
             <div class="card-body d-flex flex-column justify-content-between">
                 <div class="d-flex justify-content-between align-items-start gap-2">
@@ -558,7 +664,42 @@
         </div>
     </div>
 
-    <div class="col-md-4">
+    <div class="col-md-6 col-xl-3">
+        <div class="card h-100">
+            <div class="card-body d-flex flex-column justify-content-between">
+                <div class="d-flex justify-content-between align-items-start gap-2">
+                    <div>
+                        <small class="text-uppercase text-muted fw-bold d-block" style="font-size: 0.7rem;">OS Updates (APT)</small>
+                        <div class="mt-2 d-flex flex-wrap gap-1 align-items-center" id="osUpdateBadgeWrap">
+                            {% if admin_overview.os_update.update_available %}
+                                <span class="badge bg-warning text-dark"><i class="fas fa-arrow-circle-up me-1"></i>{{ admin_overview.os_update.total_count }} Available</span>
+                                {% if admin_overview.os_update.security_count > 0 %}
+                                    <span class="badge bg-danger"><i class="fas fa-shield-alt me-1"></i>{{ admin_overview.os_update.security_count }} Sec</span>
+                                {% endif %}
+                            {% else %}
+                                <span class="badge bg-success"><i class="fas fa-check-circle me-1"></i>Up to Date</span>
+                            {% endif %}
+                            {% if admin_overview.os_update.reboot_required %}
+                                <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Reboot</span>
+                            {% endif %}
+                        </div>
+                        <div class="small text-muted mt-2" id="osUpdateDetail" style="font-size: 0.75rem;">
+                            {{ admin_overview.os_update.os_name }}
+                        </div>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="refreshDashboardMetric('os_update', this)" title="Run apt update & refresh count">
+                        <i class="fas fa-sync-alt fa-xs"></i>
+                    </button>
+                </div>
+                <div class="mt-3 pt-2 border-top d-flex justify-content-between align-items-center">
+                    <small class="text-muted text-truncate" id="osUpdateMeta" style="max-width: 145px;" title="Last checked: {{ admin_overview.os_update.checked_at }}">Checked: {{ admin_overview.os_update.checked_at }}</small>
+                    <a href="{{ url_for('system.server_updates') }}" class="btn btn-sm btn-link text-decoration-none p-0 small fw-semibold">Manage &rarr;</a>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-6 col-xl-3">
         <div class="card h-100">
             <div class="card-body d-flex flex-column justify-content-between">
                 <div class="d-flex justify-content-between align-items-start gap-2">
@@ -588,7 +729,7 @@
         </div>
     </div>
 
-    <div class="col-md-4">
+    <div class="col-md-6 col-xl-3">
         <div class="card h-100">
             <div class="card-body d-flex flex-column justify-content-between">
                 <div class="d-flex justify-content-between align-items-start gap-2">
@@ -1118,6 +1259,25 @@
                     ? '<span class="badge bg-warning text-dark"><i class="fas fa-arrow-circle-up me-1"></i>Update Available</span>'
                     : '<span class="badge bg-success"><i class="fas fa-check-circle me-1"></i>Up to Date</span>';
                 document.getElementById('cpanelUpdateCommits').textContent = `Local: ${u.local} · Remote: ${u.remote}`;
+            }
+            if (payload.data.os_update) {
+                const o = payload.data.os_update;
+                let badges = o.update_available
+                    ? `<span class="badge bg-warning text-dark"><i class="fas fa-arrow-circle-up me-1"></i>${Number(o.total_count || 0)} Available</span>`
+                    : '<span class="badge bg-success"><i class="fas fa-check-circle me-1"></i>Up to Date</span>';
+                if (o.security_count > 0) {
+                    badges += ` <span class="badge bg-danger"><i class="fas fa-shield-alt me-1"></i>${Number(o.security_count)} Sec</span>`;
+                }
+                if (o.reboot_required) {
+                    badges += ' <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Reboot</span>';
+                }
+                document.getElementById('osUpdateBadgeWrap').innerHTML = badges;
+                document.getElementById('osUpdateDetail').textContent = o.os_name || 'Linux';
+                const meta = document.getElementById('osUpdateMeta');
+                if (meta) {
+                    meta.textContent = `Checked: ${o.checked_at || 'Never'}`;
+                    meta.title = `Last checked: ${o.checked_at || 'Never'}`;
+                }
             }
             if (payload.data.user_disks) {
                 const tbody = document.getElementById('userDiskTableBody');

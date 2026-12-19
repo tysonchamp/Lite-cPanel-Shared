@@ -1,3 +1,4 @@
+import json
 import os
 import uuid
 from flask import Blueprint, render_template, request, redirect, url_for, session, flash, Response, stream_with_context, jsonify, send_file
@@ -5,6 +6,9 @@ from auth import login_required, admin_required, change_system_password
 import socket
 
 from cron_mgr import get_cron_jobs, add_cron_job, delete_cron_job, enable_ssl_renewal
+from os_updates_mgr import (get_os_info, load_cached_updates, list_upgradable_packages,
+                            get_os_updates_summary, apt_update_stream_generator,
+                            apt_upgrade_stream_generator, trigger_server_reboot)
 from backup_mgr import (get_backup_settings, save_backup_settings, trigger_manual_backup,
                         get_local_backups, delete_local_backup,
                         get_backup_schedule_presets, ALLOWED_BACKUP_CRONS,
@@ -491,3 +495,81 @@ def edit_config():
         return redirect(url_for('system.settings'))
     return render_template('edit_config.html', filepath=filepath, content=content,
                            back_url=url_for('system.settings'), back_label='Back to Settings')
+
+
+def _os_updates_stream_response(gen):
+    return Response(
+        stream_with_context(gen),
+        mimetype='application/x-ndjson',
+        headers={
+            'Cache-Control': 'no-cache',
+            'X-Accel-Buffering': 'no',
+        },
+    )
+
+
+@system_bp.route('/server-updates')
+@login_required
+@admin_required
+def server_updates():
+    os_info = get_os_info()
+    cached = load_cached_updates()
+    if cached is None:
+        cached = list_upgradable_packages(run_apt_update=False)
+    return render_template(
+        'server_updates.html',
+        os_info=os_info,
+        updates_data=cached,
+    )
+
+
+@system_bp.route('/server-updates/check', methods=['POST'])
+@login_required
+@admin_required
+def server_updates_check():
+    return _os_updates_stream_response(apt_update_stream_generator())
+
+
+@system_bp.route('/server-updates/upgrade', methods=['POST'])
+@login_required
+@admin_required
+def server_updates_upgrade():
+    payload = request.get_json(silent=True) if request.is_json else None
+    if payload is None:
+        mode = (request.form.get('mode') or 'all').strip().lower()
+        raw_pkgs = request.form.getlist('packages')
+        if len(raw_pkgs) == 1 and raw_pkgs[0].strip().startswith('['):
+            try:
+                raw_pkgs = json.loads(raw_pkgs[0])
+            except ValueError:
+                raw_pkgs = []
+    else:
+        mode = str(payload.get('mode') or 'all').strip().lower()
+        raw_pkgs = payload.get('packages') or []
+    return _os_updates_stream_response(apt_upgrade_stream_generator(mode=mode, selected_packages=raw_pkgs))
+
+
+@system_bp.route('/api/server-updates/status')
+@login_required
+@admin_required
+def server_updates_status():
+    cached = load_cached_updates()
+    if cached is None:
+        cached = list_upgradable_packages(run_apt_update=False)
+    return jsonify({
+        'success': True,
+        'summary': get_os_updates_summary(refresh=False),
+        'data': cached,
+    })
+
+
+@system_bp.route('/server-updates/reboot', methods=['POST'])
+@login_required
+@admin_required
+def server_updates_reboot():
+    payload = request.get_json(silent=True) if request.is_json else request.form
+    confirm = str((payload or {}).get('confirm') or '').strip().upper()
+    if confirm != 'REBOOT':
+        return jsonify({'success': False, 'message': 'Please type REBOOT to confirm server restart.'}), 400
+    ok, msg = trigger_server_reboot(delay_seconds=2)
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 409)

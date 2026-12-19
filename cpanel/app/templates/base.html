@@ -448,6 +448,9 @@
         <a href="{{ url_for('system.modsecurity') }}" class="{{ 'active' if ep == 'system.modsecurity' else '' }}">
             <i class="fas fa-user-shield"></i> ModSecurity
         </a>
+        <a href="{{ url_for('system.server_updates') }}" class="{{ 'active' if ep.startswith('system.server_updates') else '' }}">
+            <i class="fas fa-box-open text-warning"></i> OS Updates
+        </a>
         <a href="{{ url_for('system.terminal') }}" class="{{ 'active' if ep == 'system.terminal' else '' }}">
             <i class="fas fa-terminal"></i> Terminal
         </a>

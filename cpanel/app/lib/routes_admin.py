@@ -209,6 +209,17 @@ def admin_isolation():
         elif action == 'repair_isolated':
             ok, msg = isolation_mgr.repair_all_isolated_php_fpm()
             flash(msg, 'success' if ok else 'danger')
+        elif action == 'restart_user_php_fpm':
+            username = (request.form.get('username') or '').strip()
+            php_version = (request.form.get('php_version') or '').strip() or None
+            ok, msg = isolation_mgr.restart_user_php_fpm_service(username, version=php_version)
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'restart_all_php_fpm':
+            cnt = isolation_mgr.reload_all_user_php_fpm(version=None, restart=True)
+            if cnt > 0:
+                flash(f"Restarted {cnt} active isolated PHP-FPM service(s) successfully.", 'success')
+            else:
+                flash("No active isolated lite-php-fpm services were found to restart.", 'warning')
         return redirect(url_for('admin.admin_isolation'))
 
     overview = isolation_mgr.get_isolation_overview()

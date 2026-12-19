@@ -143,7 +143,12 @@ def save_config_file(filepath, content):
             parts = filepath.split('/')
             if len(parts) >= 4:
                 version = parts[3]
-                subprocess.run(['systemctl', 'reload', f'php{version}-fpm'])
+                subprocess.run(['systemctl', 'restart', f'php{version}-fpm'], capture_output=True)
+                try:
+                    import isolation_mgr
+                    isolation_mgr.reload_all_user_php_fpm(version=version, restart=True)
+                except Exception:
+                    pass
         elif 'bind' in filepath:
             from dns_mgr import manage_bind9_service
             manage_bind9_service('reload')

@@ -115,11 +115,18 @@
             <i class="fas fa-layer-group me-1"></i>Isolate All Remaining Users
           </button>
         </form>
-        <form method="POST" action="{{ url_for('admin.admin_isolation') }}" onsubmit="return confirm('Reload AppArmor profiles and rebuild/restart isolated PHP-FPM and Next.js services for all isolated users?');">
+        <form method="POST" action="{{ url_for('admin.admin_isolation') }}" class="mb-2" onsubmit="return confirm('Reload AppArmor profiles and rebuild/restart isolated PHP-FPM and Next.js services for all isolated users?');">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <input type="hidden" name="action" value="repair_isolated">
           <button type="submit" class="btn btn-sm btn-outline-success w-100" {% if overview.isolated_users == 0 %}disabled{% endif %}>
             <i class="fas fa-wrench me-1"></i>Repair Isolated Services
+          </button>
+        </form>
+        <form method="POST" action="{{ url_for('admin.admin_isolation') }}" onsubmit="return confirm('Restart all active isolated lite-php-fpm-*.service pools?');">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="action" value="restart_all_php_fpm">
+          <button type="submit" class="btn btn-sm btn-outline-secondary w-100" {% if overview.isolated_users == 0 %}disabled{% endif %}>
+            <i class="fas fa-redo me-1"></i>Restart All Isolated PHP-FPM
           </button>
         </form>
       </div>
@@ -164,7 +171,25 @@
             </td>
             <td>
               {{ u.domains_count }} domain(s)
-              {% if u.php_versions %}
+              {% if u.php_services %}
+                {% for svc in u.php_services %}
+                <div class="d-flex align-items-center gap-1 mt-1">
+                  <span class="badge {% if svc.status == 'active' %}bg-success{% elif svc.status == 'failed' %}bg-danger{% else %}bg-warning text-dark{% endif %}" style="font-size: 0.65rem;">
+                    {{ svc.status|upper }}
+                  </span>
+                  <code class="text-muted" style="font-size: 0.72rem;">{{ svc.service }}</code>
+                  <form method="POST" action="{{ url_for('admin.admin_isolation') }}" class="d-inline mb-0" onsubmit="return confirm('Restart {{ svc.service }}?');">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="action" value="restart_user_php_fpm">
+                    <input type="hidden" name="username" value="{{ u.username }}">
+                    <input type="hidden" name="php_version" value="{{ svc.version }}">
+                    <button type="submit" class="btn btn-sm btn-outline-primary py-0 px-1" title="Restart {{ svc.service }}">
+                      <i class="fas fa-redo fa-xs"></i>
+                    </button>
+                  </form>
+                </div>
+                {% endfor %}
+              {% elif u.php_versions %}
               <div class="text-muted font-monospace">PHP: {{ u.php_versions|join(', ') }}</div>
               {% endif %}
             </td>
@@ -193,6 +218,16 @@
                   </button>
                 </form>
                 {% if u.isolated %}
+                {% if u.php_services %}
+                <form method="POST" action="{{ url_for('admin.admin_isolation') }}" class="mb-0" onsubmit="return confirm('Restart isolated PHP-FPM service(s) for {{ u.username }}?');">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="action" value="restart_user_php_fpm">
+                  <input type="hidden" name="username" value="{{ u.username }}">
+                  <button type="submit" class="btn btn-sm btn-outline-primary" title="Restart lite-php-fpm service(s) for {{ u.username }}">
+                    <i class="fas fa-redo me-1"></i>Restart FPM
+                  </button>
+                </form>
+                {% endif %}
                 <form method="POST" action="{{ url_for('admin.admin_isolation') }}" class="mb-0" onsubmit="return confirm('Revert {{ u.username }} back to legacy shared vhosts?');">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                   <input type="hidden" name="action" value="revert_user">

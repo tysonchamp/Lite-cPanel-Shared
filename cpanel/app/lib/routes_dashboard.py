@@ -20,11 +20,13 @@ DASHBOARD_CACHE = {
     'public_ip': "Unknown",
     'cpu_model': "Unknown",
     'cpanel_update': None,
+    'os_update': None,
     'user_disk_usage': [],
     'last_ip_update': 0,
     'last_traffic_update': 0,
     'last_security_update': 0,
     'last_update_check': 0,
+    'last_os_update_check': 0,
     'last_user_disk_update': 0,
 }
 
@@ -66,6 +68,75 @@ def get_cpanel_update_summary():
             'default_branch': 'main',
             'checked_at': datetime.now().strftime('%Y-%m-%d %H:%M'),
         }
+
+
+def get_os_update_summary_cached(refresh=False, run_apt_update=False):
+    try:
+        from os_updates_mgr import get_os_updates_summary
+        return get_os_updates_summary(refresh=refresh, run_apt_update=run_apt_update)
+    except Exception:
+        return {
+            'supported': True,
+            'update_available': False,
+            'total_count': 0,
+            'security_count': 0,
+            'kernel_count': 0,
+            'runtime_count': 0,
+            'system_count': 0,
+            'checked_at': 'Never',
+            'reboot_required': False,
+            'os_name': 'Linux',
+            'kernel': platform.release(),
+        }
+
+
+def get_resource_counts():
+    """Return live admin resource counts across accounts, sites, apps, databases, and FTP."""
+    counts = {
+        'users': 0,
+        'domains': 0,
+        'nextjs_apps': 0,
+        'docker_apps': 0,
+        'mysql_dbs': 0,
+        'mongodb_dbs': 0,
+        'ftp_accounts': 0,
+    }
+    try:
+        from hosting_mgr import get_users
+        counts['users'] = len(get_users() or {})
+    except Exception:
+        pass
+    try:
+        from domains_mgr import get_virtual_hosts
+        counts['domains'] = len(get_virtual_hosts('admin') or [])
+    except Exception:
+        pass
+    try:
+        from nextjs_mgr import get_nextjs_apps
+        counts['nextjs_apps'] = len(get_nextjs_apps('admin') or [])
+    except Exception:
+        pass
+    try:
+        from docker_mgr import get_docker_apps
+        counts['docker_apps'] = len(get_docker_apps('admin') or [])
+    except Exception:
+        pass
+    try:
+        from database_mgr import get_databases as get_mysql_databases
+        counts['mysql_dbs'] = len(get_mysql_databases() or [])
+    except Exception:
+        pass
+    try:
+        from mongodb_mgr import get_databases as get_mongo_databases
+        counts['mongodb_dbs'] = len(get_mongo_databases('admin') or [])
+    except Exception:
+        pass
+    try:
+        from ftp_mgr import get_ftp_users
+        counts['ftp_accounts'] = len(get_ftp_users() or [])
+    except Exception:
+        pass
+    return counts
 
 
 def get_backup_summary():
@@ -404,6 +475,10 @@ def dashboard_background_worker():
                 DASHBOARD_CACHE['cpanel_update'] = get_cpanel_update_summary()
                 DASHBOARD_CACHE['last_update_check'] = time.time()
 
+            if time.time() - DASHBOARD_CACHE['last_os_update_check'] > 900:
+                DASHBOARD_CACHE['os_update'] = get_os_update_summary_cached(refresh=True, run_apt_update=False)
+                DASHBOARD_CACHE['last_os_update_check'] = time.time()
+
             if time.time() - DASHBOARD_CACHE['last_user_disk_update'] > 60:
                 DASHBOARD_CACHE['user_disk_usage'] = get_user_disk_usage()
                 DASHBOARD_CACHE['last_user_disk_update'] = time.time()
@@ -560,6 +635,12 @@ def dashboard():
             DASHBOARD_CACHE['cpanel_update'] = cpanel_upd
             DASHBOARD_CACHE['last_update_check'] = time.time()
 
+        os_upd = DASHBOARD_CACHE.get('os_update')
+        if os_upd is None:
+            os_upd = get_os_update_summary_cached(refresh=False, run_apt_update=False)
+            DASHBOARD_CACHE['os_update'] = os_upd
+            DASHBOARD_CACHE['last_os_update_check'] = time.time()
+
         user_disks = DASHBOARD_CACHE.get('user_disk_usage')
         if not user_disks and not DASHBOARD_CACHE.get('last_user_disk_update'):
             user_disks = get_user_disk_usage()
@@ -567,7 +648,9 @@ def dashboard():
             DASHBOARD_CACHE['last_user_disk_update'] = time.time()
 
         admin_overview = {
+            'resource_counts': get_resource_counts(),
             'cpanel_update': cpanel_upd,
+            'os_update': os_upd,
             'backup': get_backup_summary(),
             'autossl': get_autossl_summary(),
             'network': get_network_bandwidth_info(),
@@ -799,6 +882,11 @@ def api_dashboard_refresh_metrics():
         DASHBOARD_CACHE['cpanel_update'] = upd
         DASHBOARD_CACHE['last_update_check'] = time.time()
         data['cpanel_update'] = upd
+    if target in ('all', 'os_update'):
+        os_upd = get_os_update_summary_cached(refresh=True, run_apt_update=(target == 'os_update'))
+        DASHBOARD_CACHE['os_update'] = os_upd
+        DASHBOARD_CACHE['last_os_update_check'] = time.time()
+        data['os_update'] = os_upd
     if target in ('all', 'user_disk'):
         ud = get_user_disk_usage()
         DASHBOARD_CACHE['user_disk_usage'] = ud
@@ -905,5 +993,17 @@ def api_service_restart():
         return jsonify({'success': False, 'message': 'Forbidden infrastructure target.'})
 
     res = subprocess.run(['systemctl', 'restart', service_id], capture_output=True, text=True)
-    if res.returncode == 0: return jsonify({'success': True, 'message': f'{service_id.title()} has been restarted successfully.'})
+    if res.returncode == 0:
+        extra = ""
+        m_php = re.fullmatch(r'php(\d+\.\d+)-fpm', service_id)
+        if is_php_fpm:
+            try:
+                import isolation_mgr
+                ver_arg = m_php.group(1) if m_php else None
+                cnt = isolation_mgr.reload_all_user_php_fpm(version=ver_arg, restart=True)
+                if cnt:
+                    extra = f" (plus {cnt} isolated user pool(s))"
+            except Exception:
+                pass
+        return jsonify({'success': True, 'message': f'{service_id.title()} has been restarted successfully{extra}.'})
     else: return jsonify({'success': False, 'message': f'Crash/Timeout: {res.stderr}'})

@@ -192,6 +192,11 @@ It bundles a full automated LAMP/LEMP stack installer alongside a browser-based 
 ### 🔄 Panel Updater
 - Built-in updater to seamlessly pull the latest features and bug fixes via Git directly from the UI
 
+### 📦 OS & Package Updates (APT) *(Admin only)*
+- **Dashboard Status Card** — Displays whether OS updates are available (total count, pending security patches, and reboot-required alert) with one-click `apt update` refresh and direct link to `/server-updates`
+- **Dedicated Live Updater (`/server-updates`)** — Filterable list of all upgradable APT packages (`Security`, `Kernel`, `Runtime`, `System`) with single-package, selected, security-only, or full `apt upgrade` execution streamed live with a progress bar and console log viewer
+- **Safe Non-Interactive Upgrades** — Uses `--force-confdef --force-confold` to preserve existing configs, `NEEDRESTART_MODE=l` to prevent dropping the live progress stream, strict package-name validation, APT concurrency locking, and automatic isolated PHP-FPM pool restarts when PHP packages are updated
+
 ### ⚙️ Settings *(Admin only)*
 - Edit core system configuration files (Apache, Nginx, MariaDB, PHP, FTP, BIND9) directly in-browser with auto-reload on save
 - **Root Account Password** — Dedicated card to update the Linux `root` password with current password verification and strong password generation
