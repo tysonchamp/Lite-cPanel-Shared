@@ -113,6 +113,7 @@ def get_backup_settings():
         "s3_path": "",
         "s3_retention_days": "",
         "retention_days": 7,
+        "user_backup_keep_latest": 1,
         "schedule": "0 2 * * *"
     }
     

@@ -95,6 +95,11 @@ def backups():
             except ValueError:
                 retention_days = 7
 
+            try:
+                user_backup_keep_latest = max(1, min(10, int(request.form.get('user_backup_keep_latest') or 1)))
+            except ValueError:
+                user_backup_keep_latest = 1
+
             settings = {
                 'backup_mysql': request.form.get('backup_mysql') == 'yes',
                 'backup_files': request.form.get('backup_files') == 'yes',
@@ -115,6 +120,7 @@ def backups():
                 's3_path': request.form.get('s3_path', '').strip().strip('/'),
                 's3_retention_days': s3_retention_days,
                 'retention_days': retention_days,
+                'user_backup_keep_latest': user_backup_keep_latest,
                 'schedule': request.form.get('schedule', '').strip()
             }
             success, msg = save_backup_settings(settings)
@@ -313,6 +319,9 @@ def my_backups():
         back_url = url_for('system.my_backups', user=target_user) if is_admin else url_for('system.my_backups')
 
         if action == 'save_settings':
+            if not is_admin:
+                flash("Backup schedule and retention settings are managed by the server administrator.", "danger")
+                return redirect(back_url)
             ok, msg = user_backup_mgr.save_user_backup_settings(
                 target_user,
                 backup_files=request.form.get('backup_files') == 'yes',
@@ -332,9 +341,9 @@ def my_backups():
                 if bm and not selected_dbs:
                     bm = False
             else:
-                cfg = user_backup_mgr.get_user_backup_settings(target_user)
-                bf = cfg.get('backup_files', True)
-                bm = cfg.get('backup_mysql', True)
+                admin_policy = user_backup_mgr.get_admin_user_backup_policy()
+                bf = admin_policy['backup_files']
+                bm = admin_policy['backup_mysql']
                 selected_dbs = None
 
             ok, job_id, msg = user_backup_mgr.start_user_backup_job(
@@ -357,11 +366,13 @@ def my_backups():
         return redirect(back_url)
 
     settings = user_backup_mgr.get_user_backup_settings(target_user)
+    admin_policy = user_backup_mgr.get_admin_user_backup_policy()
     backups, self_bytes, self_human = user_backup_mgr.list_user_backups(target_user)
     owned_dbs = user_backup_mgr._get_owned_databases(target_user)
     has_public_html = os.path.isdir(os.path.join('/home', target_user, 'public_html'))
     active_tab = (request.args.get('tab') or 'backups').strip()
-    if active_tab not in ('backups', 'create', 'schedule'):
+    allowed_tabs = ('backups', 'create', 'schedule') if is_admin else ('backups', 'create')
+    if active_tab not in allowed_tabs:
         active_tab = 'backups'
 
     return render_template(
@@ -370,6 +381,7 @@ def my_backups():
         is_admin=is_admin,
         all_users=all_users,
         settings=settings,
+        admin_policy=admin_policy,
         backups=backups,
         storage_bytes=self_bytes,
         storage_human=self_human,

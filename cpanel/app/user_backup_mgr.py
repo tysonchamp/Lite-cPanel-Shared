@@ -385,15 +385,42 @@ def delete_user_backup(username, filename):
         return False, f"Failed to delete backup: {e}"
 
 
-def _enforce_retention(username, retention_count):
-    """Keep newest `retention_count` regular backups per category (files & per DB)."""
+def get_admin_user_backup_policy():
+    """Return server-wide retention and scope policy controlled by Admin Backup Settings."""
+    admin_cfg = backup_mgr.get_backup_settings() or {}
+    try:
+        keep_latest = max(1, min(10, int(admin_cfg.get('user_backup_keep_latest', 1) or 1)))
+    except (TypeError, ValueError):
+        keep_latest = 1
+    try:
+        retention_days = max(0, int(admin_cfg.get('retention_days', 7) or 0))
+    except (TypeError, ValueError):
+        retention_days = 7
+    return {
+        'keep_latest': keep_latest,
+        'retention_days': retention_days,
+        'backup_files': bool(admin_cfg.get('backup_files', True)),
+        'backup_mysql': bool(admin_cfg.get('backup_mysql', True)),
+    }
+
+
+def _enforce_retention(username, retention_count=None, retention_days=None):
+    """Keep newest `retention_count` backups per category AND drop files older than `retention_days`."""
     user_dir = _get_user_backup_dir(username, create=False)
     if not user_dir or not os.path.isdir(user_dir):
         return
+    policy = get_admin_user_backup_policy()
     try:
-        keep = max(1, min(30, int(retention_count or 5)))
+        keep = max(1, min(30, int(retention_count if retention_count is not None else policy['keep_latest'])))
     except (TypeError, ValueError):
-        keep = 5
+        keep = policy['keep_latest']
+    try:
+        max_days = max(0, int(retention_days if retention_days is not None else policy['retention_days']))
+    except (TypeError, ValueError):
+        max_days = policy['retention_days']
+
+    now_ts = datetime.now().timestamp()
+    cutoff_ts = (now_ts - max_days * 86400) if max_days > 0 else None
 
     groups = {}
     for fname in os.listdir(user_dir):
@@ -403,15 +430,23 @@ def _enforce_retention(username, retention_count):
         btype, target, is_pre = _classify_self_backup(fname)
         if btype not in ('files', 'mysql'):
             continue
+        mtime = os.stat(fpath).st_mtime
+        if cutoff_ts is not None and mtime < cutoff_ts:
+            try:
+                os.remove(fpath)
+                _log_event(username, f"Retention ({max_days}d) removed expired backup: {os.path.basename(fpath)}")
+                continue
+            except OSError:
+                pass
         key = (btype, target, is_pre)
-        groups.setdefault(key, []).append((os.stat(fpath).st_mtime, fpath))
+        groups.setdefault(key, []).append((mtime, fpath))
 
     for key, entries in groups.items():
         entries.sort(key=lambda pair: pair[0], reverse=True)
         for _, old_path in entries[keep:]:
             try:
                 os.remove(old_path)
-                _log_event(username, f"Retention removed old backup: {os.path.basename(old_path)}")
+                _log_event(username, f"Retention (keep {keep}) removed previous backup: {os.path.basename(old_path)}")
             except OSError:
                 pass
 
@@ -496,9 +531,9 @@ def run_user_backup(username, backup_files=None, backup_mysql=None, selected_dbs
         except Exception:
             pass
 
-    cfg = get_user_backup_settings(u)
-    do_files = cfg['backup_files'] if backup_files is None else bool(backup_files)
-    do_mysql = cfg['backup_mysql'] if backup_mysql is None else bool(backup_mysql)
+    policy = get_admin_user_backup_policy()
+    do_files = policy['backup_files'] if backup_files is None else bool(backup_files)
+    do_mysql = policy['backup_mysql'] if backup_mysql is None else bool(backup_mysql)
     if not do_files and not do_mysql:
         return False, "Nothing selected to back up."
 
@@ -539,7 +574,7 @@ def run_user_backup(username, backup_files=None, backup_mysql=None, selected_dbs
                 errors.append(f"DB {db}: {info}")
                 _log_event(u, f"MySQL backup failed for {db} ({trigger}): {info}")
 
-    _enforce_retention(u, cfg.get('retention_count', 5))
+    _enforce_retention(u, retention_count=policy['keep_latest'], retention_days=policy['retention_days'])
 
     if created and not errors:
         msg = f"Created {len(created)} backup(s): {', '.join(created)}."
@@ -731,6 +766,7 @@ def start_user_restore_job(
                 )
                 ok = True
                 msg = f"Restored files to /home/{u}/public_html.{safety_note}"
+            _enforce_retention(u)
         except Exception as e:
             ok, msg = False, f"Restore failed: {e}"
         finally:
