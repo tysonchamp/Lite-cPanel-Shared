@@ -329,6 +329,12 @@ def admin_security():
             }
             ok, msg = login_security_mgr.save_settings(payload, current_admin_ip=client_ip)
             flash(msg, 'success' if ok else 'danger')
+        elif action == 'apply_fail2ban':
+            ok, msg = login_security_mgr.apply_fail2ban_integration()
+            flash(msg, 'success' if ok else 'danger')
+        elif action == 'remove_fail2ban':
+            ok, msg = login_security_mgr.remove_fail2ban_integration()
+            flash(msg, 'success' if ok else 'danger')
         elif action == 'clear_logs':
             days_raw = (request.form.get('older_than_days') or '').strip()
             days = int(days_raw) if days_raw.isdigit() else None
@@ -361,6 +367,7 @@ def admin_security():
         banned_ips=login_security_mgr.get_banned_ips(),
         allowlist=allowlist,
         fail2ban_snippets=login_security_mgr.get_fail2ban_snippets(),
+        fail2ban_status=login_security_mgr.get_fail2ban_status(),
     )
 
 
