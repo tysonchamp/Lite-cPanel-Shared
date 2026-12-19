@@ -527,9 +527,9 @@
 </div>
 
 {% if admin_overview %}
-<!-- Platform Health Row: cPanel Update, Backups, AutoSSL -->
+<!-- Platform Health Row: cPanel Update, OS Updates, Backups, AutoSSL -->
 <div class="row g-4 mt-1">
-    <div class="col-md-4">
+    <div class="col-md-6 col-xl-3">
         <div class="card h-100">
             <div class="card-body d-flex flex-column justify-content-between">
                 <div class="d-flex justify-content-between align-items-start gap-2">
@@ -558,7 +558,42 @@
         </div>
     </div>
 
-    <div class="col-md-4">
+    <div class="col-md-6 col-xl-3">
+        <div class="card h-100">
+            <div class="card-body d-flex flex-column justify-content-between">
+                <div class="d-flex justify-content-between align-items-start gap-2">
+                    <div>
+                        <small class="text-uppercase text-muted fw-bold d-block" style="font-size: 0.7rem;">OS Updates (APT)</small>
+                        <div class="mt-2 d-flex flex-wrap gap-1 align-items-center" id="osUpdateBadgeWrap">
+                            {% if admin_overview.os_update.update_available %}
+                                <span class="badge bg-warning text-dark"><i class="fas fa-arrow-circle-up me-1"></i>{{ admin_overview.os_update.total_count }} Available</span>
+                                {% if admin_overview.os_update.security_count > 0 %}
+                                    <span class="badge bg-danger"><i class="fas fa-shield-alt me-1"></i>{{ admin_overview.os_update.security_count }} Sec</span>
+                                {% endif %}
+                            {% else %}
+                                <span class="badge bg-success"><i class="fas fa-check-circle me-1"></i>Up to Date</span>
+                            {% endif %}
+                            {% if admin_overview.os_update.reboot_required %}
+                                <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Reboot</span>
+                            {% endif %}
+                        </div>
+                        <div class="small text-muted mt-2" id="osUpdateDetail" style="font-size: 0.75rem;">
+                            {{ admin_overview.os_update.os_name }}
+                        </div>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="refreshDashboardMetric('os_update', this)" title="Run apt update & refresh count">
+                        <i class="fas fa-sync-alt fa-xs"></i>
+                    </button>
+                </div>
+                <div class="mt-3 pt-2 border-top d-flex justify-content-between align-items-center">
+                    <small class="text-muted text-truncate" id="osUpdateMeta" style="max-width: 145px;" title="Last checked: {{ admin_overview.os_update.checked_at }}">Checked: {{ admin_overview.os_update.checked_at }}</small>
+                    <a href="{{ url_for('system.server_updates') }}" class="btn btn-sm btn-link text-decoration-none p-0 small fw-semibold">Manage &rarr;</a>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-6 col-xl-3">
         <div class="card h-100">
             <div class="card-body d-flex flex-column justify-content-between">
                 <div class="d-flex justify-content-between align-items-start gap-2">
@@ -588,7 +623,7 @@
         </div>
     </div>
 
-    <div class="col-md-4">
+    <div class="col-md-6 col-xl-3">
         <div class="card h-100">
             <div class="card-body d-flex flex-column justify-content-between">
                 <div class="d-flex justify-content-between align-items-start gap-2">
@@ -1118,6 +1153,25 @@
                     ? '<span class="badge bg-warning text-dark"><i class="fas fa-arrow-circle-up me-1"></i>Update Available</span>'
                     : '<span class="badge bg-success"><i class="fas fa-check-circle me-1"></i>Up to Date</span>';
                 document.getElementById('cpanelUpdateCommits').textContent = `Local: ${u.local} · Remote: ${u.remote}`;
+            }
+            if (payload.data.os_update) {
+                const o = payload.data.os_update;
+                let badges = o.update_available
+                    ? `<span class="badge bg-warning text-dark"><i class="fas fa-arrow-circle-up me-1"></i>${Number(o.total_count || 0)} Available</span>`
+                    : '<span class="badge bg-success"><i class="fas fa-check-circle me-1"></i>Up to Date</span>';
+                if (o.security_count > 0) {
+                    badges += ` <span class="badge bg-danger"><i class="fas fa-shield-alt me-1"></i>${Number(o.security_count)} Sec</span>`;
+                }
+                if (o.reboot_required) {
+                    badges += ' <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Reboot</span>';
+                }
+                document.getElementById('osUpdateBadgeWrap').innerHTML = badges;
+                document.getElementById('osUpdateDetail').textContent = o.os_name || 'Linux';
+                const meta = document.getElementById('osUpdateMeta');
+                if (meta) {
+                    meta.textContent = `Checked: ${o.checked_at || 'Never'}`;
+                    meta.title = `Last checked: ${o.checked_at || 'Never'}`;
+                }
             }
             if (payload.data.user_disks) {
                 const tbody = document.getElementById('userDiskTableBody');

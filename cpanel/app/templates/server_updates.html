@@ -1,0 +1,557 @@
+{% extends "base.html" %}
+
+{% block title %}OS Updates (APT) - Lite cPanel{% endblock %}
+{% block header_title %}OS &amp; Package Updates{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+        <h5 class="fw-bold mb-1"><i class="fas fa-box-open me-2 text-primary"></i>System Package Manager (APT)</h5>
+        <p class="text-muted small mb-0">
+            Inspect available OS updates (<code>apt update</code>), upgrade individual packages, security patches, or the full system (<code>apt upgrade</code>) with live progress.
+        </p>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+        <a href="{{ url_for('dashboard.dashboard') }}" class="btn btn-sm btn-outline-secondary">
+            <i class="fas fa-arrow-left me-1"></i> Dashboard
+        </a>
+        <button type="button" class="btn btn-sm btn-outline-primary" id="btnCheckUpdates" onclick="runAptUpdate()">
+            <i class="fas fa-sync-alt me-1"></i> Check Updates (<code>apt update</code>)
+        </button>
+    </div>
+</div>
+
+<!-- Reboot Required Banner -->
+<div id="rebootBanner" class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2 {% if not updates_data.reboot_required %}d-none{% endif %}">
+    <div>
+        <i class="fas fa-exclamation-triangle me-2"></i>
+        <strong>System Reboot Required</strong> — Kernel or core system packages were updated.
+        <span id="rebootPkgsText" class="small ms-1">
+            {% if updates_data.reboot_pkgs %}({{ updates_data.reboot_pkgs | join(', ') }}){% endif %}
+        </span>
+    </div>
+    <span class="badge bg-warning text-dark border border-warning-subtle">Reboot Pending</span>
+</div>
+
+<!-- Summary Cards -->
+<div class="row g-3 mb-4">
+    <div class="col-md-3 col-sm-6">
+        <div class="card h-100">
+            <div class="card-body">
+                <small class="text-uppercase text-muted fw-bold d-block" style="font-size: 0.7rem;">Operating System</small>
+                <div class="fw-bold mt-2">{{ os_info.pretty_name }}</div>
+                <div class="small text-muted font-monospace mt-1" style="font-size: 0.76rem;">Kernel: {{ os_info.kernel }}</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3 col-sm-6">
+        <div class="card h-100">
+            <div class="card-body">
+                <small class="text-uppercase text-muted fw-bold d-block" style="font-size: 0.7rem;">Available Updates</small>
+                <div class="d-flex align-items-center gap-2 mt-2">
+                    <span class="fs-4 fw-bold" id="statTotalUpdates">{{ updates_data.counts.total }}</span>
+                    <span id="statStatusBadge">
+                        {% if updates_data.counts.total > 0 %}
+                            <span class="badge bg-warning text-dark">Updates Available</span>
+                        {% else %}
+                            <span class="badge bg-success">Up to Date</span>
+                        {% endif %}
+                    </span>
+                </div>
+                <div class="small text-muted mt-1">
+                    <span id="statRuntimeCount">{{ updates_data.counts.runtime }}</span> stack/runtime &middot;
+                    <span id="statKernelCount">{{ updates_data.counts.kernel }}</span> kernel
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3 col-sm-6">
+        <div class="card h-100">
+            <div class="card-body">
+                <small class="text-uppercase text-muted fw-bold d-block" style="font-size: 0.7rem;">Security Patches</small>
+                <div class="d-flex align-items-center gap-2 mt-2">
+                    <span class="fs-4 fw-bold {% if updates_data.counts.security > 0 %}text-danger{% else %}text-success{% endif %}" id="statSecurityUpdates">{{ updates_data.counts.security }}</span>
+                    <span id="statSecurityBadge">
+                        {% if updates_data.counts.security > 0 %}
+                            <span class="badge bg-danger"><i class="fas fa-shield-alt me-1"></i>Action Recommended</span>
+                        {% else %}
+                            <span class="badge bg-success-subtle text-success border">None Pending</span>
+                        {% endif %}
+                    </span>
+                </div>
+                <div class="small text-muted mt-1">From security repositories</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3 col-sm-6">
+        <div class="card h-100">
+            <div class="card-body">
+                <small class="text-uppercase text-muted fw-bold d-block" style="font-size: 0.7rem;">Last Checked</small>
+                <div class="fw-bold font-monospace mt-2" id="statCheckedAt" style="font-size: 0.9rem;">{{ updates_data.checked_at or 'Never' }}</div>
+                <div class="small text-muted mt-1">
+                    {% if updates_data.apt_update_ok is sameas false and updates_data.apt_update_error %}
+                        <span class="text-danger" title="{{ updates_data.apt_update_error }}"><i class="fas fa-exclamation-circle me-1"></i>Last repo refresh had warnings</span>
+                    {% else %}
+                        <span>Non-interactive safe upgrade</span>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Live Progress Card -->
+<div class="card mb-4 d-none" id="aptProgressCard">
+    <div class="card-header d-flex justify-content-between align-items-center gap-2">
+        <div class="d-flex align-items-center gap-2">
+            <i class="fas fa-spinner fa-spin text-primary" id="aptProgressSpinner"></i>
+            <strong id="aptProgressTitle">Working...</strong>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+            <span class="badge bg-primary font-monospace" id="aptProgressPct">0%</span>
+            <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="toggleAptLog()" id="btnToggleLog">Hide Log</button>
+        </div>
+    </div>
+    <div class="card-body">
+        <div class="d-flex justify-content-between small text-muted mb-1">
+            <span id="aptProgressStage">Initializing...</span>
+            <span id="aptProgressCounter">0%</span>
+        </div>
+        <div class="progress" style="height: 18px; border-radius: 999px;">
+            <div id="aptProgressBar" class="progress-bar progress-bar-striped progress-bar-animated bg-primary fw-semibold" role="progressbar" style="width: 0%;">0%</div>
+        </div>
+        <div id="aptResultAlert" class="alert mt-3 mb-0 d-none"></div>
+        <pre id="aptLogOutput" class="bg-dark text-light rounded-3 p-3 mt-3 mb-0 small" style="max-height: 280px; overflow-y: auto; white-space: pre-wrap; font-size: 0.78rem;"></pre>
+    </div>
+</div>
+
+{% if not updates_data.supported %}
+<div class="alert alert-info">
+    <i class="fas fa-info-circle me-2"></i>
+    {{ updates_data.apt_update_error or 'APT package manager is not available on this host.' }}
+</div>
+{% endif %}
+
+<!-- Action Toolbar & Package Table -->
+<div class="card">
+    <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <span class="fw-bold"><i class="fas fa-cubes me-2 text-primary"></i>Upgradable Packages</span>
+            <div class="btn-group btn-group-sm" role="group" aria-label="Filter packages">
+                <button type="button" class="btn btn-outline-secondary active" data-filter="all" onclick="setCategoryFilter('all', this)">All (<span id="fltAll">{{ updates_data.counts.total }}</span>)</button>
+                <button type="button" class="btn btn-outline-danger" data-filter="security" onclick="setCategoryFilter('security', this)">Security (<span id="fltSecurity">{{ updates_data.counts.security }}</span>)</button>
+                <button type="button" class="btn btn-outline-warning" data-filter="kernel" onclick="setCategoryFilter('kernel', this)">Kernel (<span id="fltKernel">{{ updates_data.counts.kernel }}</span>)</button>
+                <button type="button" class="btn btn-outline-info" data-filter="runtime" onclick="setCategoryFilter('runtime', this)">Runtime (<span id="fltRuntime">{{ updates_data.counts.runtime }}</span>)</button>
+                <button type="button" class="btn btn-outline-secondary" data-filter="system" onclick="setCategoryFilter('system', this)">System (<span id="fltSystem">{{ updates_data.counts.system }}</span>)</button>
+            </div>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <input type="text" id="pkgSearch" class="form-control form-control-sm" placeholder="Filter package name..." style="width: 200px;" oninput="renderPackagesTable()">
+            <button type="button" class="btn btn-sm btn-danger" id="btnUpgradeSecurity" onclick="confirmUpgrade('security')" {% if updates_data.counts.security == 0 %}disabled{% endif %}>
+                <i class="fas fa-shield-alt me-1"></i> Security Only (<span id="btnSecCount">{{ updates_data.counts.security }}</span>)
+            </button>
+            <button type="button" class="btn btn-sm btn-primary" id="btnUpgradeSelected" onclick="confirmUpgrade('selected')" disabled>
+                <i class="fas fa-check-square me-1"></i> Update Selected (<span id="btnSelCount">0</span>)
+            </button>
+            <button type="button" class="btn btn-sm btn-success" id="btnUpgradeAll" onclick="confirmUpgrade('all')" {% if updates_data.counts.total == 0 %}disabled{% endif %}>
+                <i class="fas fa-arrow-circle-up me-1"></i> Upgrade All (<span id="btnAllCount">{{ updates_data.counts.total }}</span>)
+            </button>
+        </div>
+    </div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th class="ps-3" style="width: 40px;">
+                            <input type="checkbox" class="form-check-input" id="selectAllPkgs" onchange="toggleSelectAll(this)">
+                        </th>
+                        <th>Package</th>
+                        <th>Category</th>
+                        <th>Installed Version</th>
+                        <th>Available Version</th>
+                        <th>Repository</th>
+                        <th class="text-end pe-3" style="width: 110px;">Action</th>
+                    </tr>
+                </thead>
+                <tbody id="packagesTableBody"></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- Confirmation Modal -->
+<div class="modal fade" id="confirmUpgradeModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="fas fa-arrow-circle-up me-2 text-primary"></i>Confirm Package Upgrade</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <p id="confirmUpgradeText" class="mb-2"></p>
+                <div class="small text-muted border rounded-3 p-2 bg-light">
+                    <i class="fas fa-info-circle me-1 text-primary"></i>
+                    Runs non-interactively with <code>--force-confdef --force-confold</code> so existing service configs are preserved.
+                    If PHP packages are updated, active isolated PHP-FPM pools are restarted automatically.
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-primary" id="btnConfirmProceed" onclick="proceedConfirmedUpgrade()">
+                    <i class="fas fa-play me-1"></i> Start Upgrade
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+const CSRF_TOKEN = {{ csrf_token() | tojson }};
+const URL_APT_UPDATE = {{ url_for('system.server_updates_check') | tojson }};
+const URL_APT_UPGRADE = {{ url_for('system.server_updates_upgrade') | tojson }};
+
+let osPackages = {{ updates_data.packages | tojson }};
+let osCounts = {{ updates_data.counts | tojson }};
+let activeCategory = 'all';
+let selectedPkgNames = new Set();
+let isRunningTask = false;
+let pendingUpgrade = null;
+let confirmModalInstance = null;
+
+function escHtml(val) {
+    return String(val ?? '').replace(/[&<>"']/g, ch => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[ch]));
+}
+
+function categoryBadge(cat) {
+    if (cat === 'security') return '<span class="badge bg-danger"><i class="fas fa-shield-alt me-1"></i>Security</span>';
+    if (cat === 'kernel') return '<span class="badge bg-warning text-dark"><i class="fas fa-microchip me-1"></i>Kernel</span>';
+    if (cat === 'runtime') return '<span class="badge bg-info text-dark"><i class="fas fa-server me-1"></i>Runtime</span>';
+    return '<span class="badge bg-light text-dark border">System</span>';
+}
+
+function getFilteredPackages() {
+    const q = (document.getElementById('pkgSearch').value || '').trim().toLowerCase();
+    return osPackages.filter(p => {
+        if (activeCategory !== 'all' && p.category !== activeCategory) return false;
+        if (q && !String(p.name).toLowerCase().includes(q) && !String(p.repo || '').toLowerCase().includes(q)) return false;
+        return true;
+    });
+}
+
+function updateCountsUI(counts, checkedAt, rebootRequired, rebootPkgs) {
+    osCounts = counts || { total: osPackages.length, security: 0, kernel: 0, runtime: 0, system: 0 };
+    document.getElementById('statTotalUpdates').textContent = osCounts.total;
+    document.getElementById('statSecurityUpdates').textContent = osCounts.security;
+    document.getElementById('statSecurityUpdates').className = 'fs-4 fw-bold ' + (osCounts.security > 0 ? 'text-danger' : 'text-success');
+    document.getElementById('statRuntimeCount').textContent = osCounts.runtime;
+    document.getElementById('statKernelCount').textContent = osCounts.kernel;
+
+    document.getElementById('statStatusBadge').innerHTML = osCounts.total > 0
+        ? '<span class="badge bg-warning text-dark">Updates Available</span>'
+        : '<span class="badge bg-success">Up to Date</span>';
+    document.getElementById('statSecurityBadge').innerHTML = osCounts.security > 0
+        ? '<span class="badge bg-danger"><i class="fas fa-shield-alt me-1"></i>Action Recommended</span>'
+        : '<span class="badge bg-success-subtle text-success border">None Pending</span>';
+
+    if (checkedAt) {
+        document.getElementById('statCheckedAt').textContent = checkedAt;
+    }
+
+    document.getElementById('fltAll').textContent = osCounts.total;
+    document.getElementById('fltSecurity').textContent = osCounts.security;
+    document.getElementById('fltKernel').textContent = osCounts.kernel;
+    document.getElementById('fltRuntime').textContent = osCounts.runtime;
+    document.getElementById('fltSystem').textContent = osCounts.system;
+
+    document.getElementById('btnSecCount').textContent = osCounts.security;
+    document.getElementById('btnAllCount').textContent = osCounts.total;
+
+    const rebootBanner = document.getElementById('rebootBanner');
+    if (rebootRequired) {
+        rebootBanner.classList.remove('d-none');
+        document.getElementById('rebootPkgsText').textContent = (rebootPkgs && rebootPkgs.length) ? `(${rebootPkgs.join(', ')})` : '';
+    } else {
+        rebootBanner.classList.add('d-none');
+    }
+
+    syncActionButtons();
+}
+
+function syncActionButtons() {
+    document.getElementById('btnSelCount').textContent = selectedPkgNames.size;
+    document.getElementById('btnCheckUpdates').disabled = isRunningTask;
+    document.getElementById('btnUpgradeSecurity').disabled = isRunningTask || (osCounts.security <= 0);
+    document.getElementById('btnUpgradeSelected').disabled = isRunningTask || (selectedPkgNames.size <= 0);
+    document.getElementById('btnUpgradeAll').disabled = isRunningTask || (osCounts.total <= 0);
+    document.querySelectorAll('.row-update-btn, .pkg-check').forEach(el => {
+        el.disabled = isRunningTask;
+    });
+}
+
+function renderPackagesTable() {
+    const tbody = document.getElementById('packagesTableBody');
+    const filtered = getFilteredPackages();
+
+    if (!filtered.length) {
+        const msg = osPackages.length === 0
+            ? '<i class="fas fa-check-circle text-success me-2"></i>Your server is completely up to date! No upgradable packages found.'
+            : 'No packages match your current filter.';
+        tbody.innerHTML = `<tr><td colspan="7" class="text-center py-5 text-muted">${msg}</td></tr>`;
+        document.getElementById('selectAllPkgs').checked = false;
+        syncActionButtons();
+        return;
+    }
+
+    tbody.innerHTML = filtered.map(p => {
+        const checked = selectedPkgNames.has(p.name) ? 'checked' : '';
+        return `<tr>
+            <td class="ps-3">
+                <input type="checkbox" class="form-check-input pkg-check" data-pkg="${escHtml(p.name)}" ${checked} onchange="togglePkgSelect(this)">
+            </td>
+            <td>
+                <div class="fw-bold font-monospace small">${escHtml(p.name)}</div>
+                <div class="text-muted" style="font-size: 0.72rem;">${escHtml(p.arch || '')}</div>
+            </td>
+            <td>${categoryBadge(p.category)}</td>
+            <td><code class="text-secondary small">${escHtml(p.current_version)}</code></td>
+            <td><code class="text-success fw-semibold small">${escHtml(p.new_version)}</code></td>
+            <td class="small text-muted text-truncate" style="max-width: 240px;" title="${escHtml(p.repo)}">${escHtml(p.repo)}</td>
+            <td class="text-end pe-3">
+                <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 row-update-btn" data-pkg="${escHtml(p.name)}" onclick="confirmSingleUpgrade(this.dataset.pkg)">
+                    <i class="fas fa-arrow-up me-1"></i>Update
+                </button>
+            </td>
+        </tr>`;
+    }).join('');
+
+    const allVisibleSelected = filtered.length > 0 && filtered.every(p => selectedPkgNames.has(p.name));
+    document.getElementById('selectAllPkgs').checked = allVisibleSelected;
+    syncActionButtons();
+}
+
+function setCategoryFilter(cat, btn) {
+    activeCategory = cat;
+    btn.closest('.btn-group').querySelectorAll('button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    renderPackagesTable();
+}
+
+function togglePkgSelect(cb) {
+    const pkg = cb.dataset.pkg;
+    if (cb.checked) selectedPkgNames.add(pkg);
+    else selectedPkgNames.delete(pkg);
+    syncActionButtons();
+}
+
+function toggleSelectAll(master) {
+    const filtered = getFilteredPackages();
+    filtered.forEach(p => {
+        if (master.checked) selectedPkgNames.add(p.name);
+        else selectedPkgNames.delete(p.name);
+    });
+    renderPackagesTable();
+}
+
+function confirmSingleUpgrade(pkgName) {
+    pendingUpgrade = { mode: 'selected', packages: [pkgName] };
+    document.getElementById('confirmUpgradeText').innerHTML =
+        `Update package <code class="fw-bold">${escHtml(pkgName)}</code> to its latest available version?`;
+    showConfirmModal();
+}
+
+function confirmUpgrade(mode) {
+    if (mode === 'all') {
+        pendingUpgrade = { mode: 'all', packages: [] };
+        document.getElementById('confirmUpgradeText').innerHTML =
+            `Run <code>apt-get upgrade</code> on all <strong>${osCounts.total}</strong> available package(s)?`;
+    } else if (mode === 'security') {
+        pendingUpgrade = { mode: 'security', packages: [] };
+        document.getElementById('confirmUpgradeText').innerHTML =
+            `Apply all <strong>${osCounts.security}</strong> pending security update(s)?`;
+    } else if (mode === 'selected') {
+        const list = Array.from(selectedPkgNames);
+        if (!list.length) return;
+        pendingUpgrade = { mode: 'selected', packages: list };
+        const preview = list.slice(0, 8).map(n => `<code>${escHtml(n)}</code>`).join(', ');
+        const extra = list.length > 8 ? ` and ${list.length - 8} more` : '';
+        document.getElementById('confirmUpgradeText').innerHTML =
+            `Update <strong>${list.length}</strong> selected package(s): ${preview}${extra}?`;
+    }
+    showConfirmModal();
+}
+
+function showConfirmModal() {
+    if (!confirmModalInstance) {
+        confirmModalInstance = new bootstrap.Modal(document.getElementById('confirmUpgradeModal'));
+    }
+    confirmModalInstance.show();
+}
+
+function proceedConfirmedUpgrade() {
+    if (confirmModalInstance) confirmModalInstance.hide();
+    if (!pendingUpgrade) return;
+    const req = pendingUpgrade;
+    pendingUpgrade = null;
+    streamAptTask(
+        URL_APT_UPGRADE,
+        { mode: req.mode, packages: req.packages },
+        req.mode === 'all'
+            ? 'Upgrading All OS Packages (apt upgrade)'
+            : (req.mode === 'security' ? 'Applying Security Updates' : `Updating ${req.packages.length} Package(s)`)
+    );
+}
+
+function runAptUpdate() {
+    streamAptTask(URL_APT_UPDATE, {}, 'Refreshing Package Lists (apt update)');
+}
+
+function toggleAptLog() {
+    const pre = document.getElementById('aptLogOutput');
+    const btn = document.getElementById('btnToggleLog');
+    const hidden = pre.classList.toggle('d-none');
+    btn.textContent = hidden ? 'Show Log' : 'Hide Log';
+}
+
+function appendLog(line) {
+    const pre = document.getElementById('aptLogOutput');
+    pre.textContent += (pre.textContent ? '\n' : '') + line;
+    pre.scrollTop = pre.scrollHeight;
+}
+
+async function streamAptTask(url, payload, title) {
+    if (isRunningTask) return;
+    isRunningTask = true;
+    syncActionButtons();
+
+    const card = document.getElementById('aptProgressCard');
+    const spinner = document.getElementById('aptProgressSpinner');
+    const titleEl = document.getElementById('aptProgressTitle');
+    const pctBadge = document.getElementById('aptProgressPct');
+    const stageEl = document.getElementById('aptProgressStage');
+    const counterEl = document.getElementById('aptProgressCounter');
+    const bar = document.getElementById('aptProgressBar');
+    const alertDiv = document.getElementById('aptResultAlert');
+    const pre = document.getElementById('aptLogOutput');
+
+    card.classList.remove('d-none');
+    spinner.className = 'fas fa-spinner fa-spin text-primary';
+    titleEl.textContent = title;
+    pctBadge.textContent = '0%';
+    pctBadge.className = 'badge bg-primary font-monospace';
+    stageEl.textContent = 'Starting...';
+    counterEl.textContent = '0%';
+    bar.style.width = '0%';
+    bar.textContent = '0%';
+    bar.className = 'progress-bar progress-bar-striped progress-bar-animated bg-primary fw-semibold';
+    alertDiv.className = 'alert mt-3 mb-0 d-none';
+    alertDiv.textContent = '';
+    pre.textContent = '';
+    pre.classList.remove('d-none');
+    document.getElementById('btnToggleLog').textContent = 'Hide Log';
+    card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+    let completed = false;
+    let lastDetail = '';
+
+    const handleEvent = (data) => {
+        const pct = Math.max(0, Math.min(100, Number(data.progress || 0)));
+        bar.style.width = pct + '%';
+        bar.textContent = pct + '%';
+        pctBadge.textContent = pct + '%';
+        counterEl.textContent = pct + '%';
+        if (data.message) stageEl.textContent = data.message;
+        if (data.detail && data.detail !== lastDetail) {
+            appendLog(data.detail);
+            lastDetail = data.detail;
+        }
+
+        if (Array.isArray(data.packages)) {
+            osPackages = data.packages;
+            const remainingSet = new Set(osPackages.map(p => p.name));
+            selectedPkgNames = new Set(Array.from(selectedPkgNames).filter(n => remainingSet.has(n)));
+            updateCountsUI(data.counts, data.checked_at, data.reboot_required, data.reboot_pkgs);
+            renderPackagesTable();
+        }
+
+        if (data.error) {
+            completed = true;
+            spinner.className = 'fas fa-exclamation-triangle text-danger';
+            bar.className = 'progress-bar bg-danger fw-semibold';
+            pctBadge.className = 'badge bg-danger font-monospace';
+            alertDiv.className = 'alert alert-danger mt-3 mb-0';
+            alertDiv.innerHTML = '<i class="fas fa-exclamation-triangle me-2"></i>';
+            alertDiv.appendChild(document.createTextNode(data.message || 'Operation failed.'));
+        } else if (data.success) {
+            completed = true;
+            spinner.className = 'fas fa-check-circle text-success';
+            bar.className = 'progress-bar bg-success fw-semibold';
+            pctBadge.className = 'badge bg-success font-monospace';
+            alertDiv.className = 'alert alert-success mt-3 mb-0';
+            alertDiv.innerHTML = '<i class="fas fa-check-circle me-2"></i>';
+            alertDiv.appendChild(document.createTextNode(data.message || 'Completed successfully.'));
+        }
+    };
+
+    try {
+        const res = await fetch(url, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': CSRF_TOKEN,
+            },
+            body: JSON.stringify(payload || {}),
+        });
+        const contentType = res.headers.get('content-type') || '';
+        if (!res.ok && !contentType.includes('application/x-ndjson')) {
+            throw new Error(`Server returned HTTP ${res.status}`);
+        }
+        if (!contentType.includes('application/x-ndjson')) {
+            throw new Error('Unexpected server response (session may have expired).');
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop();
+            for (const line of lines) {
+                if (!line.trim()) continue;
+                handleEvent(JSON.parse(line));
+            }
+        }
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+            handleEvent(JSON.parse(buffer.trim()));
+        }
+
+        if (!completed) {
+            spinner.className = 'fas fa-exclamation-triangle text-danger';
+            bar.className = 'progress-bar bg-danger fw-semibold';
+            pctBadge.className = 'badge bg-danger font-monospace';
+            alertDiv.className = 'alert alert-danger mt-3 mb-0';
+            alertDiv.textContent = 'Update stream ended unexpectedly before completion.';
+        }
+    } catch (err) {
+        spinner.className = 'fas fa-exclamation-triangle text-danger';
+        bar.className = 'progress-bar bg-danger fw-semibold';
+        pctBadge.className = 'badge bg-danger font-monospace';
+        alertDiv.className = 'alert alert-danger mt-3 mb-0';
+        alertDiv.textContent = 'Connection error: ' + err.message;
+    } finally {
+        isRunningTask = false;
+        syncActionButtons();
+    }
+}
+
+renderPackagesTable();
+</script>
+{% endblock %}
+

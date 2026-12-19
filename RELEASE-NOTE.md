@@ -1,5 +1,12 @@
 # Updates:
 
+## 19.12.2026 (OS Updates Dashboard Card & Live APT Package Manager)
+
+- **OS Updates (APT) Dashboard Card & Dedicated Live Updater (`os_updates_mgr.py`, `routes_system.py`, `routes_dashboard.py`, `server_updates.html`, `dashboard.html`, `base.html`)**:
+  - Added an **OS Updates (APT)** status card to the Admin System Dashboard showing total available updates, security patch count, reboot-required badge, OS name, last-checked timestamp, an on-demand refresh button (`apt update`), and a direct link to `/server-updates`.
+  - Added a dedicated **OS & Package Updates** page (`/server-updates`, admin-only, linked from the Dashboard card and Server Admin sidebar) listing all upgradable APT packages with search, category filters (`Security`, `Kernel`, `Runtime`, `System`), per-package **Update**, **Security Only**, **Update Selected**, and **Upgrade All (`apt upgrade`)** actions.
+  - Streams `apt-get update` and `apt-get upgrade` / `--only-upgrade` non-interactively over NDJSON (`POST /server-updates/check`, `POST /server-updates/upgrade`) with a live animated progress bar and scrolling console log viewer (`NEEDRESTART_MODE=l`, `--force-confdef --force-confold`), concurrency locking, package-name validation, and automatic isolated PHP-FPM pool restarts when PHP packages are upgraded.
+
 ## 18.12.2026 (Ubuntu 26 / Python 3.14 Compatibility, 4-Tab Backup UI & MySQL Live/Slow Pages)
 
 - **Ubuntu 24 (Python 3.12) & Ubuntu 26 (Python 3.14) Compatibility (`auth.py`, `migration_mgr.py`, `requirements.txt`, `scripts/install_cpanel.sh`)**:
